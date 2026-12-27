@@ -16,9 +16,8 @@ export function makeXR(renderer,rig,scene,cam,api){
  const modal=panel(1024,1024,1.42,scene)
  const cursor=new T.Mesh(new T.SphereGeometry(.009,8,6),new T.MeshBasicMaterial({color:0xffcd73,depthTest:false,fog:false}))
  cursor.renderOrder=41;cursor.visible=false;scene.add(cursor)
- let hoop=new T.Mesh(new T.RingGeometry(.223,.259,32),new T.MeshBasicMaterial({color:0x6be6ff,side:T.DoubleSide,fog:false}))
- hoop.rotation.x=-Math.PI/2;hoop.visible=false;scene.add(hoop)
- const hands={},pendingRelease=[false,false],pendingOpen=[false,false]
+ const hands={},upAxis=V(0,1,0),priorYaw=[0,0]
+ let sprint=false,crouched=false,standingY=0,lowered=0
  let offCentre=0,settle=0
  const menuDir=V(),flatLook=V(),offset=V()
  let ready=false,bounds=[],hover=-1,menu=null,snap=false,cool=0,menuGrace=0
@@ -26,7 +25,7 @@ export function makeXR(renderer,rig,scene,cam,api){
  // ride in either hand, so each hand keeps its own previous tip.
  const prevs={0:null,1:null},prevBases={0:null,1:null}
  const tipT={0:V(),1:V()},baseT={0:V(),1:V()}
- const ar=V(),ad=V(),head=V(),hd=V(),priorRig=[V(),V()],travel=V()
+ const ar=V(),ad=V(),head=V(),hd=V(),priorRig=[V(),V()]
  const priorKind=['',''],previousTips=[V(),V()],previousBases=[V(),V()]
  const beam=new T.Mesh(new T.CylinderGeometry(.0018,.0018,1,6),new T.MeshBasicMaterial({color:0xffcd82,transparent:true,opacity:.52,depthTest:false,depthWrite:false,fog:false}))
  beam.visible=false;beam.renderOrder=40;scene.add(beam)
@@ -62,11 +61,11 @@ export function makeXR(renderer,rig,scene,cam,api){
    })
  })
  xr.addEventListener('sessionend',()=>{
-   ready=false;beam.visible=cursor.visible=hoop.visible=modal.visible=false
+   ready=false;beam.visible=cursor.visible=modal.visible=false
    menu=null;api.end()
  })
  function setMenu(v){
-  menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
+  sprint=false;menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
   if(!v)return
   paint()
   if(ready)anchorMenu()
@@ -118,7 +117,7 @@ export function makeXR(renderer,rig,scene,cam,api){
     line(ctx,item.label+(item.price?'   ·   '+item.price:''),512,y+hh*(item.desc?.43:.61),35,fill,'Jost',866)
     if(item.desc)line(ctx,item.desc,512,y+hh*.8,27,'#d7dcde','Jost',863)
    })
-   line(ctx,'Aim and pull the right trigger',512,992,25,'#ddbd87','Jost',845)
+   line(ctx,'Aim and pull either index trigger',512,992,25,'#ddbd87','Jost',845)
    modal.refresh()
  }
  function pulse(hand='right',force=.64,duration=55){
@@ -126,12 +125,11 @@ export function makeXR(renderer,rig,scene,cam,api){
   if(h?.pulse)try{h.pulse(force,duration)?.catch(()=>{})}catch{}
  }
  function read(r){
-  if(!r)return {axes:[],button:[],edge:[],up:[]}
+  if(!r)return {axes:[],button:[],edge:[]}
   let gp=r.input?.gamepad,button=Array.from(gp?.buttons||[],b=>b.pressed||b.value>.7)
-  // edge: pressed this frame; up: released this frame (Stage 2's grip
-  // release in the smithy is a falling edge, like FORGEBOUND's polling).
-  let edge=button.map((b,i)=>b&&!r.keys[i]),up=button.map((b,i)=>!b&&r.keys[i]);r.keys=button
-  return {axes:gp?.axes||[],button,edge,up}
+  const edge=button.map((b,i)=>b&&!r.keys[i])
+  r.keys=button
+  return {axes:gp?.axes||[],button,edge}
  }
  function point(rec){
   if(rec?.obj.visible){
@@ -139,13 +137,18 @@ export function makeXR(renderer,rig,scene,cam,api){
   }else{ar.copy(head);ad.copy(hd)}
   ray.set(ar,ad)
  }
- function moveHeadTo(x,z){
+ function setHeight(){
+  standingY=api.seated()?Math.max(0,1.55-cam.position.y):0
+  rig.position.y=standingY-lowered;rig.updateMatrixWorld()
+ }
+ // Centre once at spawn and preserve the headset pivot during turns.
+ function centreHead(x,z){
   cam.getWorldPosition(head)
   rig.position.x+=x-head.x;rig.position.z+=z-head.z
-  prevs[0]=prevs[1]=null;cool=.27;rig.updateMatrixWorld()
+  rig.updateMatrixWorld()
  }
  function reset(){
-  pendingRelease.fill(false);pendingOpen.fill(false)
+  sprint=crouched=snap=false;lowered=standingY=0
   ready=false;modal.visible=false;settle=0;offCentre=0;prevs[0]=prevs[1]=null;cool=.55
  }
  function step(dt,frame){
@@ -163,33 +166,22 @@ export function makeXR(renderer,rig,scene,cam,api){
     if(menu&&(settle+=dt)<.16)return false
     const x=rig.position.x,z=rig.position.z
     rig.rotation.y=Math.atan2(forward.x,-forward.z)
-    rig.position.y=api.seated()?Math.max(0,1.55-pt.y):0
-    moveHeadTo(x,z);ready=true
+    setHeight();centreHead(x,z);ready=true
     if(menu)anchorMenu()
   }
   rig.updateMatrixWorld();cam.getWorldPosition(head);cam.getWorldDirection(hd)
   const l=hands.left,r=hands.right,a=read(l),b=read(r)
   cool=Math.max(0,cool-dt);menuGrace-=dt
-  beam.visible=false;hoop.visible=false;cursor.visible=false
+  beam.visible=false;cursor.visible=false
   // B and Y work on standard six-button Touch mappings. Keep the
   // optional left menu button too. Pause is shared by both rooms.
   const pausePressed=a.edge[5]||b.edge[5]||a.edge[6]
-  api.gripState?.('left',!!a.button[1]);api.gripState?.('right',!!b.button[1])
-  if(menu||pausePressed){
-   // Remember releases while paused. Never run a drop or a forge action
-   // underneath a menu, and never strand an object after resuming.
-   for(const [i,input] of [[0,a],[1,b]]){
-    if(input.up[1])pendingRelease[i]=true
-    if(input.up[0])pendingOpen[i]=true
-   }
+  const prefs=api.controls(),hold=prefs.indexHold?0:1,action=1-hold
+  api.gripState('left',!!a.button[hold]);api.gripState('right',!!b.button[hold])
+  if(pausePressed){
    prevs[0]=prevs[1]=null
-   if(pausePressed){if(menu)api.close();else api.pause();return}
-  }else{
-   for(const [i,input] of [[0,a],[1,b]]){
-    if(pendingRelease[i])input.up[1]=!input.button[1]
-    if(pendingOpen[i])input.up[0]=!input.button[0]
-    pendingRelease[i]=pendingOpen[i]=false
-   }
+   if(menu)api.close();else api.pause()
+   return
   }
   point(a.edge[0]&&!b.edge[0]?l:r||l)
   if(menu){
@@ -216,78 +208,67 @@ export function makeXR(renderer,rig,scene,cam,api){
    }
    prevs[0]=prevs[1]=null;return
   }
-  let dx=a.axes[2]||0,dz=a.axes[3]||0,turn=b.axes[2]||0
-  if(Math.abs(turn)>.68&&!snap){
-   let x=head.x,z=head.z;rig.rotation.y-=Math.sign(turn)*Math.PI/6;moveHeadTo(x,z);snap=true
+  const dx=a.axes[2]||0,dz=a.axes[3]||0,turn=b.axes[2]||0
+  const magnitude=Math.hypot(dx,dz)
+  if(b.edge[3])crouched=!crouched
+  if(a.edge[3])sprint=!sprint
+  if(crouched||magnitude<=.19)sprint=false
+  const drop=crouched?clamp(pt.y+standingY-.78,0,.6):0
+  lowered+=clamp(drop-lowered,-dt*1.65,dt*1.65)
+  rig.position.y=standingY-lowered
+  let angle=0
+  if(prefs.smooth){
+   angle=-Math.sign(turn)*clamp((Math.abs(turn)-.2)/.8,0,1)*prefs.turnSpeed*dt*Math.PI/180
+  }else if(Math.abs(turn)>.68&&!snap){
+   angle=-Math.sign(turn)*prefs.snapAngle*Math.PI/180
+   snap=true
   }
   if(Math.abs(turn)<.28)snap=false
-  if(Math.hypot(dx,dz)>.19){
-   let angle=Math.atan2(-hd.x,-hd.z),v=V(dx,0,dz).applyAxisAngle(V(0,1,0),angle)
-   api.move(v.x*dt*1.74,v.z*dt*1.74)
+  if(angle){
+   rig.rotation.y+=angle;centreHead(head.x,head.z);cam.getWorldDirection(hd)
+   api.turned(angle)
   }
-  if(a.button[3]||a.edge[3]){
-   point(l)
-   if(ad.y<-.05){
-    let to=ar.clone().addScaledVector(ad,-ar.y/ad.y)
-    if(api.valid(to)){
-     hoop.position.set(to.x,.1,to.z);hoop.visible=true
-     if(a.edge[3])moveHeadTo(to.x,to.z)
-    }
-   }
+  if(magnitude>.19){
+   const v=V(dx,0,dz).applyAxisAngle(upAxis,Math.atan2(-hd.x,-hd.z))
+   const distance=dt*(crouched?1.05:sprint?3.15:1.74)/Math.max(1,magnitude)
+   api.move(v.x*distance,v.z*distance)
   }
-  // Context controls (the merge plan's reconciliation, Stage 8's
-  // round): in the smithy the grips and triggers are hands — a grip
-  // press grabs, a grip release lets go, and the trigger clamps the
-  // tongs / presses the stone (FORGEBOUND's scheme), with A/X still
-  // opening the shop. In the cave, fighting is PHYSICAL now: there
-  // is no assisted strike on the trigger and no grip-hold guard —
-  // hits land only from real swings (below), blocking is the drawn
-  // shield meeting the blow, and the grips work the loadout (draw
-  // and stow at the hips and shoulders, swing the pack round, pick
-  // up loose lumps where the hand actually is). The trigger in the
-  // cave only talks to the gate — menus are not fighting.
-  const smithy=api.combat?!api.combat():false
-  if(smithy){
-   point(r||l)
-   let target=api.pick(ar,ad)
-   api.aim(target)
-   if(target&&!api.packHeld?.()){
-    const d=ar.distanceTo(V(target.x,target.y,target.z))
-    cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6));cursor.position.copy(ar).addScaledVector(ad,d*.93)
-   }
-   if(b.edge[4]||a.edge[4]){api.switchTool();prevs[0]=prevs[1]=null;cool=.36;if(menu)return}
-   if(a.edge[1])api.grab?.('left')
-   if(a.up[1])api.release?.('left')
-   if(b.edge[1])api.grab?.('right')
-   if(b.up[1])api.release?.('right')
-   // Pointed at the gate or the shop, a trigger pull still talks to
-   // them (that is how a VR player descends); everywhere else the
-   // trigger is the clamp/press hand.
-   for(const [rec,input,side] of [[l,a,'left'],[r,b,'right']]){
-    if(input.edge[0]){
-     point(rec)
-     const hit=api.pick(ar,ad)
-     if(!api.toolHeld(side)&&hit&&['gate','shop','orders'].includes(hit.type)){
-      api.act(hit);if(menu||api.combat())return
-     }else api.trigger?.(side,true)
-    }
-    if(input.up[0])api.trigger?.(side,false)
-   }
-  }else{
+  // Reconcile holds from actual button state, including releases during
+  // pause, a disconnected controller, and legacy saves with gear drawn.
+  const smithy=!api.combat()
+  for(const [input,side] of [[a,'left'],[b,'right']]){
+   if(!input.button[hold]&&api.holding(side))api.release(side)
+   if(menu)return
+   if(smithy&&!input.button[action]&&api.clamped(side))api.trigger(side,false)
+   if(menu)return
+  }
+  for(const [input,side] of [[a,'left'],[b,'right']]){
+   if(input.edge[hold]&&hands[side]?.grip.visible&&!api.holding(side))api.grab(side)
+   if(menu)return
+  }
   point(r||l)
-  let target=api.pick(ar,ad)
+  const target=api.pick(ar,ad)
   api.aim(target)
-  if(target&&!api.packHeld?.()){
-   const d=ar.distanceTo(V(target.x,target.y,target.z))
-   cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6));cursor.position.copy(ar).addScaledVector(ad,d*.93);laser(cursor.position)
+  if(target&&!api.packHeld()){
+   const d=ar.distanceTo(offset.set(target.x,target.y,target.z))
+   cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6))
+   cursor.position.copy(ar).addScaledVector(ad,d*.93)
+   if(!smithy)laser(cursor.position)
   }
-  if((b.edge[0]||(!r&&a.edge[0]))&&menuGrace<=0&&target&&target.type==='gate'){
-   api.act(target);prevs[0]=prevs[1]=null;cool=.27;return
+  if(smithy&&(b.edge[4]||a.edge[4])){
+   api.switchTool();prevs[0]=prevs[1]=null;cool=.36
+   if(menu)return
   }
-  if(a.edge[1])api.caveGrip?.('left')
-  if(a.up[1])api.caveRelease?.('left')
-  if(b.edge[1])api.caveGrip?.('right')
-  if(b.up[1])api.caveRelease?.('right')
+  // Aim with the hand that pressed the action button. In menus the
+  // index trigger always selects, regardless of the gameplay layout.
+  for(const [rec,input,side] of [[l,a,'left'],[r,b,'right']]){
+   if(!input.edge[action])continue
+   point(rec)
+   const hit=api.pick(ar,ad)
+   if(smithy&&api.toolHeld(side))api.trigger(side,true)
+   else if(hit&&(hit.type==='gate'||smithy&&['shop','orders'].includes(hit.type))&&menuGrace<=0){
+    api.act(hit);prevs[0]=prevs[1]=null;cool=.27;return
+   }
   }
   // Swings: every hand carrying a striking tool is swept against
   // its target (Stage 8: either hand — the sword can ride left).
@@ -300,8 +281,11 @@ export function makeXR(renderer,rig,scene,cam,api){
    const toolTip=s.grp.localToWorld(tipT[h].copy(s.tip)),base=s.grp.getWorldPosition(baseT[h])
    const prev=prevs[h],prevBase=prevBases[h]
    if(prev&&priorKind[h]===s.kind&&cool<=0&&dt>0){
-    travel.subVectors(rig.position,priorRig[h])
-    prev.add(travel);prevBase.add(travel)
+    // Apply the rig's full motion to the previous sample. Turning,
+    // crouching and running with a still hand cannot create a strike.
+    const rotation=rig.rotation.y-priorYaw[h]
+    prev.sub(priorRig[h]).applyAxisAngle(upAxis,rotation).add(rig.position)
+    prevBase.sub(priorRig[h]).applyAxisAngle(upAxis,rotation).add(rig.position)
     let speed=toolTip.distanceTo(prev)/dt
     if(speed>s.thr&&speed<24){
      const line=new T.Line3(base,toolTip),sweep=new T.Line3(prev,toolTip),half=new T.Line3(prevBase.lerp(prev,.57),base.clone().lerp(toolTip,.57))
@@ -310,9 +294,9 @@ export function makeXR(renderer,rig,scene,cam,api){
     }
    }
    prevs[h]=previousTips[h].copy(toolTip);prevBases[h]=previousBases[h].copy(base)
-   priorRig[h].copy(rig.position);priorKind[h]=s.kind
+   priorRig[h].copy(rig.position);priorYaw[h]=rig.rotation.y;priorKind[h]=s.kind
   }
 
  }
- return {step,setMenu,pulse,reset,moveHeadTo,get hands(){return hands}}
+ return {step,setMenu,pulse,reset,setHeight,get hands(){return hands}}
 }

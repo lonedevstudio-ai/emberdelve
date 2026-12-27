@@ -62,6 +62,7 @@ export function ladderBlurb(fam,tier){
  if(fam==='bellows')return 'Pump +'+BELLOWS_PUMP[tier-1]+' heat a stroke · forge heat fades '+Math.round((1-BELLOWS_DECAY[tier-1]/.55)*100)+'% slower'
  return 'The stone bites +'+Math.round((GRIND_STEP[tier-1]/19-1)*100)+'% a pass — fewer passes to the green'
 }
+export const SHELF_SIZE=5
 export const swordNames=['Worn shortsword','Hearthsteel','Wolf’s tooth','Cinderbrand','Kingsunder','Starforged','Ashen crown']
 export const zones=['Copper Hollows','Lantern Deep','Cobalt Vault','The Fault','Throne of Ash']
 export const stages=['stock','load','heat','take','place','hammer','lift','water','stone']
@@ -75,7 +76,7 @@ export function fresh(){
   // blade's worth at rank 0) and 3 coal in the coal bin. After that the
   // bins only fill from what is mined and banked at the gate.
   return {rank:0,iron:3,crystal:0,gold:0,coal:3,looseCoal:0,fuelReady:false,up:[0,0,0,0,0,0],tiers:{hammer:1,pick:1,tongs:1,bellows:1,stone:1},runs:0,wins:0,best:0,kills:0,stage:0,n:0,heat:0,alloy:false,blades:0,
-  temp:0,cook:0,cookQ:.25,cookDone:false,quenchQ:0,grind:0,grindQ:.25,hot:0,cold:0,tot:0,grade:'',gradeDmg:0,
+  temp:0,cook:0,cookQ:.25,cookDone:false,quenchQ:0,grind:0,grindQ:.25,hot:0,cold:0,tot:0,grade:'',gradeDmg:0,swordRank:null,shelf:Array(SHELF_SIZE).fill(null),
   loc:'none',by:-1,hands:['',''],clamp:false,drop:[-2.28,.07,-1.55],
   // Stage 6: the physical backpack's 27 slots (null or a descriptor:
   // {k:'hammer'} / {k:'tongs'} / {k:'piece'} / {k:'blade',grade,
@@ -242,11 +243,14 @@ export class Game{
     this.hp=this.maxHP
   }
   get maxHP(){return 100+20*this.p.up[5]+(this.run?.heart||0)*35}
-  get damage(){return 9+this.p.rank*5+this.p.up[2]*2+(this.run?.fire||0)*4+(this.p.gradeDmg||0)}
+  // Smithing progress prices the next recipe. A retrieved sword keeps
+  // the rank it actually had when forged, even after later upgrades.
+  get swordRank(){return this.p.swordRank??this.p.rank}
+  get damage(){return 9+this.swordRank*5+this.p.up[2]*2+(this.run?.fire||0)*4+(this.p.gradeDmg||0)}
   get cost(){return 3+this.p.rank}
   get needGem(){return this.p.rank>=2?this.p.rank-1:0}
   get stock(){return this.p.iron>=this.cost&&this.p.crystal>=this.needGem}
-  get blade(){return swordNames[this.p.rank]}
+  get blade(){return swordNames[this.swordRank]}
   get shopPrice(){return i=>supplies[i][2]*(this.p.up[i]+1)}
   get complete(){return !this.foes.some(f=>f.hp>0)}
   get won(){return this.floor===5&&this.complete}
@@ -555,6 +559,16 @@ export class Game{
     if(typeof p.clamp!=='boolean'){p.clamp=!!p.clamp;fix()}
     if(!['','Rough','Fine','Masterwork'].includes(p.grade)){p.grade='';fix()}
     if(typeof p.heat!=='number'||!Number.isFinite(p.heat)||p.heat<0||p.heat>100){p.heat=typeof p.heat==='number'&&Number.isFinite(p.heat)?Math.max(0,Math.min(100,p.heat)):0;fix()}
+    const validRank=n=>Number.isInteger(n)&&n>=0&&n<=p.rank
+    if(!p.grade)p.swordRank=null
+    else if(!validRank(p.swordRank))p.swordRank=p.rank // legacy saves
+    if(!Array.isArray(p.shelf))p.shelf=[]
+    p.shelf.length=SHELF_SIZE
+    for(let i=0;i<SHELF_SIZE;i++){
+      const b=p.shelf[i]
+      if(b===null)continue
+      if(!validRank(b?.rank)||!['Rough','Fine','Masterwork'].includes(b.grade)){p.shelf[i]=null;fix()}
+    }
     // gradeDmg is not a free number: it is the worn blade's grade
     // expressed as damage, and finishBlade is its only writer —
     // Masterwork +4, Rough −2, anything else 0, exactly the
@@ -989,7 +1003,7 @@ export class Game{
       // untouched: orders are side income, never progression.
       p.stockBlades.push({grade,gradeDmg,rank:p.rank})
       this.finished='order'
-      this.msg=grade+' '+this.blade+' forged for the order board — deliver it at the board by the gate'
+      this.msg=grade+' '+swordNames[p.rank]+' forged for the order board — deliver it at the board by the gate'
     }else{
       p.grade=grade;p.gradeDmg=gradeDmg
       // Stage 8: the new blade becomes the carried sword. Where an
@@ -1001,6 +1015,7 @@ export class Game{
       this.finished=true
       if(p.rank<6)p.rank++
       else p.gold+=90
+      p.swordRank=p.rank
       this.msg=grade+' '+this.blade+' forged — '+this.damage+' damage'
     }
     this.resetWork();this.changed();this.validateItems('finish');return true
@@ -1128,6 +1143,26 @@ export class Game{
       p.gear[held]=home;p.gearHome[held]=home;return true
     }
     return false
+  }
+  shelfSword(hand,slot){
+    if(this.floor||!this.okHand(hand)||!Number.isInteger(slot)||slot<0||slot>=SHELF_SIZE)return false
+    this.validateItems()
+    const p=this.p
+    if(p.gear.sword!=='hand'+hand||p.shelf[slot])return false
+    p.shelf[slot]={rank:this.swordRank,grade:p.grade}
+    p.grade='';p.gradeDmg=0;p.swordRank=null;p.gear.sword='none'
+    this.changed();return true
+  }
+  takeSword(hand,slot){
+    if(this.floor||!this.okHand(hand)||!Number.isInteger(slot)||slot<0||slot>=SHELF_SIZE)return false
+    this.validateItems()
+    const p=this.p,b=p.shelf[slot]
+    if(!b||!this.loadoutFree(hand)||p.gear.sword.startsWith('hand'))return false
+    // Exchange with the hip in one save. Never move the other hand.
+    p.shelf[slot]=p.grade?{rank:this.swordRank,grade:p.grade}:null
+    p.grade=b.grade;p.swordRank=b.rank;p.gear.sword='hand'+hand
+    p.gradeDmg=b.grade==='Masterwork'?4:b.grade==='Rough'?-2:0
+    this.changed();return true
   }
   drawGear(hand,kind){
     const p=this.p

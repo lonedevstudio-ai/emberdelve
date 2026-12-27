@@ -1,4 +1,5 @@
 import {Shape,V,group,glow,tint} from './draw.js'
+import {SHELF_SIZE} from './game.js'
 import {goblin} from './models.js'
 const pi=Math.PI,wood=0x995632,bark=0x573023,iron=0x394557,steel=0xa2afbc,brass=0xd59948,gold=0xffd16a
 const rock=0x57616e,slate=0x384656,sand=0x97816d
@@ -197,6 +198,10 @@ export function cavern(w,s,game){
  }
  for(let f of game.foes)f.model=goblin(w.root,f)
 }
+// World-space hilt centres shared by the shelf, grip zones and screen picks.
+export const swordSlots=Array.from({length:SHELF_SIZE},(_,slot)=>({
+ type:'shelf',name:'Sword shelf',slot,x:2.39+slot*.56,y:1.29,z:-4.91,hp:1,labelHeight:1.29
+}))
 export const smith=[
  ['chest','Ore bin',-3.65,.85,-.25],['coal','Coal bin',-3.65,.85,1.3],
  // Stage 8: the azurite bin, third of the west-wall bins, and the
@@ -348,13 +353,24 @@ export function smithy(w,s,game){
  s.cyl(-2.9,1.05,3.52,.05,1.0,bark,8,.06)
  s.rod(V(-2.9,1.52,3.52),V(-2.9,1.44,3.28),.026,.02,iron,7)
  s.rock(-2.9,1.42,3.26,.032,.04,.032,brass)
- s.box(3.51,1.88,-5.28,2.72,.157,.125,wood)
- s.box(3.51,1.22,-5.28,2.72,.157,.125,wood)
- for(let i=0;i<5;i++){
-  const x=2.59+i*.454
-  s.cyl(x,2.04,-5.16,.035,.37,bark);s.box(x,1.88,-5.15,.31,.054,.097,brass)
-  s.rod(V(x,1.866,-5.15),V(x,.891,-5.15),.071,.02,i%2?iron:steel,4)
+ // A slotted oak shelf. The brass-tipped forks carry each crossguard.
+ for(const {x,y,z} of swordSlots){
+  s.box(x,.96,-5.57,.55,1.66,.14,bark)
+  s.box(x,.96,-5.48,.49,1.52,.05,wood)
+  s.box(x,y-.19,-5.31,.558,.12,.46,bark)
+  for(const side of [-1,1]){
+   const u=x+side*.114
+   s.box(u,y-.185,z-.03,.094,.084,.44,wood)
+   s.box(u,y-.172,z+.18,.099,.117,.043,brass)
+   s.rod(V(u,.81,-5.51),V(u,1.07,z-.04),.033,.033,iron,6)
+   s.rock(u,1.6,-5.44,.022,.022,.017,brass)
+  }
  }
+ for(const height of [.14,1.8]){
+  s.box(3.51,height,-5.54,2.98,.11,.42,bark)
+  s.box(3.51,height,-5.32,2.98,.03,.03,brass)
+ }
+ for(const x of [2.06,4.96])s.box(x,.91,-5.54,.1,1.86,.3,iron)
  for(let i of [-1,1]){
   chain(s,i*2.72,1.01,2.52,13);fire(w,s,i*2.72,2.568,1.01,.172)
  }

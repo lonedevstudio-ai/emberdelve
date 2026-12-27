@@ -2,7 +2,7 @@ import * as T from "./three.module.min.js"
 import {Shape,V,group,canvas,canvasTex,sprite,dispose,clamp} from "./draw.js"
 import {random,HAMMER_SCALE,BELLOWS_SCALE,BELLOWS_SKIN} from "./game.js"
 import {animateGoblin,tool,tierMat} from "./models.js"
-import {floor,smith,cavern,smithy} from "./scenery.js"
+import {floor,smith,cavern,smithy,swordSlots} from "./scenery.js"
 const warm=(x,y,z,r=4)=>[x,y,z,r,3.4,1.28,.26],cold=(x,y,z,r=5)=>[x,y,z,r,.09,1.1,1.4]
 // Stage 3 physical-station contact, shared by main.js (which poses the
 // piece) and the test harness: the trough only quenches a blade that is
@@ -58,6 +58,34 @@ function binPlaque(parent,o){
   map.needsUpdate=true
  }
 }
+// A single fixed nameplate strip on the shelf, redrawn only when the
+// contents change. Models belong to the room and are disposed with it.
+function buildShelf(w){
+ const c=canvas(256*swordSlots.length,72),ctx=c.getContext('2d'),map=canvasTex(c)
+ const plate=new T.Mesh(new T.PlaneGeometry(.56*swordSlots.length,.1575),new T.MeshBasicMaterial({map}))
+ plate.position.set(3.51,1.614,-5.4);w.root.add(plate)
+ w.swords=[]
+ w.refreshShelf=shelf=>{
+  for(const {slot,x,y,z} of swordSlots){
+   const old=w.swords[slot],b=shelf[slot]
+   if(old!==undefined&&old?.rank===b?.rank&&old?.grade===b?.grade)continue
+   if(old)dispose(old.model)
+   w.swords[slot]=null
+   if(b){
+    const model=tool(w.root,'sword',b.rank,true)
+    model.rotation.z=Math.PI;model.position.set(x,y,z)
+    w.swords[slot]={rank:b.rank,grade:b.grade,model}
+   }
+   const u=slot*256
+   ctx.fillStyle='#201710';ctx.fillRect(u,0,256,72)
+   ctx.lineWidth=3;ctx.strokeStyle=b?'#e5b463':'#8a6031';ctx.strokeRect(u+5,5,246,62)
+   ctx.textAlign='center';ctx.font='bold 31px Jost, sans-serif'
+   ctx.fillStyle=b?'#fff0c2':'#d7ac6f'
+   ctx.fillText(b?b.grade+' · '+(b.rank+1):'Sword '+(slot+1),u+128,46,222)
+   map.needsUpdate=true
+  }
+ }
+}
 export function build(scene,g){
  const cave=g.floor>0,rng=random(cave?g.run.seed+112*g.floor:18)
  let w={root:group(scene),fires:[],particles:[],rng,targets:[],stage:-1,blade:null,flashes:[]}
@@ -67,7 +95,7 @@ export function build(scene,g){
   warm(-4.26,2.1,3.57),warm(4.26,2.1,3.57),warm(-4.28,2.1,-3.92),warm(4.28,2.1,-3.92),[0,3,3.3,5,1,.81,.56],
   ...g.seams.map(o=>o.rare?cold(o.x,1.18,o.z,3):warm(o.x,1.3,o.z,3.6))]:
   [[-2.22,1.63,-2,4.6,2.18,.93,.19],warm(-2.76,2.68,1,4.61),warm(2.7,2.72,1,4.72),warm(3.6,1.6,2.42,4),
-  cold(.4,2.08,-5.52),cold(4.83,2.5,-1.35),cold(-4.83,2.5,1.35),[0,3.46,-.79,5.6,.86,.85,.9]]
+  warm(3.51,2.19,-4.36,2.9),cold(.4,2.08,-5.52),cold(4.83,2.5,-1.35),cold(-4.83,2.5,1.35),[0,3.46,-.79,5.6,.86,.85,.9]]
  if(g.floor===2)lights.push(warm(-2,3,-1,5),warm(2,3,-1,5))
  if(g.floor===3)lights.push([-3,3.1,-2,8,.17,.26,1.71],[3,2,1,7,.75,.28,1.42])
  if(g.floor>=4)lights.push(warm(0,4.5,-4,9),warm(-4,.63,.3,6),warm(4,.63,.3,6))
@@ -75,7 +103,7 @@ export function build(scene,g){
  scene.background=new T.Color(!cave?0x38252a:g.floor>=4?0x441e25:0x0d2636)
  scene.fog=new T.Fog(scene.background,3.25,cave?13.7:15)
  floor(s,rng,!cave)
- if(cave)cavern(w,s,g);else smithy(w,s,g)
+ if(cave)cavern(w,s,g);else{smithy(w,s,g);buildShelf(w)}
  s.mesh(w.root).userData.backdrop=true
  for(let o of w.targets){
   o.y??=o.type==='foe'?o.model.size*.88:.934

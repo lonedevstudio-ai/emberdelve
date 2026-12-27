@@ -177,6 +177,7 @@ export function makeArms(scene){
  let yaw
  return {
   group:frame,
+  turn(angle){if(yaw!==undefined)yaw+=angle},
   update(head,leftGrip,rightGrip,leftHeld,rightHeld,dt){
    dt=Math.min(.1,Math.max(0,dt??.016))
    forward.set(0,0,-1).applyQuaternion(head.quaternion)
