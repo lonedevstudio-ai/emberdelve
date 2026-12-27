@@ -126,7 +126,7 @@ function guide(i=0){
   ['Quest controls','Left stick to move, click while moving to sprint. Right stick to turn, click to crouch or stand. Settings lets you choose snap or smooth turning and which button holds items. B or Y pauses and resumes. Aim and use either index trigger on menus. Hold the side grip to carry an item and release to let go. Use the index trigger for tongs, the shop and gates. Choosing index hold swaps these two buttons during play. Swing to strike. Raise the shield to block. Reach to your hips for sword and shield, or a shoulder for your pick. Release to stow. A or X opens the smithy shop.'],
   ['Sword shelf','Beside the mine gate are five empty sword slots. Release a forged sword with its handle over a slot to leave it there. Hold the handle to take it back. A sword on your hip trades places with the one you take. On screen, click a slot to store or take a sword. Store your current sword before forging its replacement to keep both. Each blade keeps its rank and grade.'],
   ['Screen controls',touch?'Drag to look. Move with the left pad. Tap a target to approach and strike. Use the tool button to draw or stow your sword, Q for the pick, and hold Guard with your shield drawn to block.':'Move with WASD. Drag to look or use the arrow keys. Click a target to approach and strike. E or Space uses the highlighted action. The tool button draws or stows your sword; Q draws or stows the pick on your shoulder. Hold right click or Shift to guard — with your shield drawn. Esc pauses.'],
-  ['The smithy','Your hands are real here: squeeze a grip to grab, let go to set things down. The ore, coal and azurite bins hold real, finite stock — their labels show the count, and what you mine only reaches them by banking at the gate. Take a blade’s worth of ore from the ore bin and carry it to the forge; setting it in burns one coal. Grip coal to carry it, release over the coal bin to return it or at the forge to fuel the next blade. Otherwise the forge draws fuel automatically. Changed your mind before it is loaded? Let go of the billet at the ore bin and the recipe goes back into stock. Run a bin dry and there is no smithing until you mine. The forge only heats while you work the bellows beside it: grip the handle and pump — push down, pull up — or it just breathes on the embers. Glowing metal is tong work: grip the tongs, then hold the trigger closed on the metal to clamp it; let the trigger go to set it down. Take the billet out in the green band, 70–80%: too early is undercooked, too long scorches, and 100% is scrap. Carry it to the anvil, take up the hammer and strike while it glows — cold hits do nothing, so reheat at the forge. Lower the blade right into the trough water at mid-heat, then hold the edge on the stone — it spins up under the blade — and stop in the green again: over-grinding breaks the blade. Cook, quench, hot hits and edge all set the grade — Rough, Fine or Masterwork — and the grade changes the blade’s damage. On a screen: click things to take, carry and use them.'],
+  ['The smithy','Your hands are real here: squeeze a grip to grab, let go to set things down. The ore, coal and azurite bins hold real, finite stock — their labels show the count, and what you mine only reaches them by banking at the gate. Take a blade’s worth of ore from the ore bin and carry it to the forge; one coal turns it into an ingot when you set it in. Grip coal to carry it, release over the coal bin to return it or at the forge to fuel the next blade. Otherwise the forge draws fuel automatically. Changed your mind before it is loaded? Let go of the ore at the bin and the recipe goes back into stock. Run a bin dry and there is no smithing until you mine. The forge only heats while you work the bellows beside it: grip the handle and pump — push down, pull up — or it just breathes on the embers. Glowing metal is tong work: grip the tongs, then hold the trigger closed on the metal to clamp it; let the trigger go to set it down. Take the ingot out in the green band, 70–80%: too early is undercooked, too long scorches, and 100% is scrap. Carry it to the anvil, take up the hammer and strike while it glows — cold hits do nothing, so reheat at the forge. Lower the blade right into the trough water at mid-heat, then hold the edge on the stone — it spins up under the blade — and stop in the green again: over-grinding breaks the blade. Cook, quench, hot hits and edge all set the grade — Rough, Fine or Masterwork — and the grade changes the blade’s damage. On a screen: click things to take, carry and use them.'],
   ['Survive the deep','Watch for Guard! above a goblin. Raise your drawn shield into the blow itself to block it — the faster it meets the blow, the longer the goblin is stunned — then counter for bonus damage. Defeat Grimjaw on depth five for a bounty. Visit the striped shop in the smithy to spend your gold.'],
   ['The pack, orders & slots','Your backpack hangs on a hook in the south-west of the smithy. Take it down and put it on by hand before you descend — whatever you carry through the gate is what you have down there; nothing is equipped for you. Reach over a shoulder and squeeze the grip to swing the pack round: hover a held item over a lit slot and let go to store it, grip a filled slot to take the item back, touch the arrows to turn its three pages. A tool stowed on one shoulder means the pack works from the other; with no tool stowed, either shoulder works. Down the mine the worn pack is your run pack made physical: broken veins drop lumps — pick them up with a grip at the piece and store them by hand. Banking at the gate empties the pack into the bins; falling loses what the run holds. At home, hang the pack back on its hook by hand whenever you like — what is in it stays in it. The order board by the gate pays gold for EXTRA blades: set “Forging for: the order board” there, forge as usual, and the blade goes to your ready stock instead of your back; deliver when it fits the order. Orders are never required. Three save slots live on the title screen and in the pause menu — rename them, and a new game over an old save always asks twice. Set Item Positions (pause menu) lets you teach how each thing sits in your hand: arm a pairing, then grab the item the way you want it held.']
  ]
@@ -215,7 +215,7 @@ function ordersMenu(message){
 // interface (grab it off its stand) — this menu is its mirror.
 function packLabel(d){
  if(!d)return ''
- if(d.k==='piece')return 'Workpiece · stage '+g.p.stage+' of the forge'
+ if(d.k==='piece')return g.pieceName+' · stage '+g.p.stage+' of the forge'
  if(d.k==='blade')return d.grade+' blade · rank '+(d.rank+1)
  if(d.k==='ore')return (d.rare?'Azurite':'Iron')+' ×'+d.n
  if(d.k==='coal')return 'Coal ×'+d.n
@@ -465,7 +465,7 @@ async function start(immersive){
    changeRoom()
    if(vr)showMenu('Touch controllers',g.floor?'Enter the hollows':'Welcome to the smithy',
     'Move with the left stick. Turn with the right stick. Aim and pull an index trigger to select. Press B or Y to pause or resume.\n'+
-    (g.floor?'Draw gear from your hips or shoulders. Swing to strike and raise your shield to block.':'Hold at the ore bin to take a billet. Release it at the forge, then hold and pump the bellows. Find the full steps in the Field guide.'),
+    (g.floor?'Draw gear from your hips or shoulders. Swing to strike and raise your shield to block.':'Hold at the ore bin to take raw ore. Release it at the forge, then hold and pump the bellows. Find the full steps in the Field guide.'),
     [option('Begin',hideMenu,true),option('Settings',settings)])
  }catch(err){
    console.error(err)
@@ -519,7 +519,7 @@ function handKind(h){
 function handOfGear(kind){return g.p.gear[kind]==='hand0'?0:g.p.gear[kind]==='hand1'?1:-1}
 function swordDrawn(){return handOfGear('sword')>=0}
 function weaponName(){
- const nm=k=>k==='coal'?'Coal':k==='piece'?'Billet':k==='hammer'?'Hammer':k==='tongs'?(g.p.clamp?'Tongs + blade':'Tongs'):k==='sword'?g.blade:k==='pick'?'Pickaxe':k==='shield'?'Shield':''
+ const nm=k=>k==='coal'?'Coal':k==='piece'?g.pieceName:k==='hammer'?'Hammer':k==='tongs'?(g.p.clamp?'Tongs + '+g.pieceName:'Tongs'):k==='sword'?g.blade:k==='pick'?'Pickaxe':k==='shield'?'Shield':''
  return nm(handKind(1))||nm(handKind(0))||'Bare hands'
 }
 function equip(force=false){
@@ -611,15 +611,15 @@ function actionName(o){
  if(o.type==='stand')return g.p.gear.shield==='stand'?'Take the shield':handOfGear('shield')===0?'Rest the shield on its stand':'Shield stand'
  if(!g.floor){
   const carrying=g.p.hands[0]==='piece'||(g.p.hands[0]==='tongs'&&g.p.clamp)
-  if(o.type==='piece')return g.pieceHot?'Hot metal — tongs needed':'Take the billet'
+  if(o.type==='piece')return g.pieceHot?'Hot metal — tongs needed':'Take the '+g.pieceName.toLowerCase()
   if(o.type==='hammer')return g.p.hands.includes('hammer')?'Put the hammer down':'Take the hammer'
   if(o.type==='tongs')return g.p.hands.includes('tongs')?'Put the tongs down':'Take the tongs'
-  if(o.type==='chest')return g.p.stage===1&&carrying?'Put the billet back in the bin':!g.p.stage?'Take '+recipe()+' from the bin':'Ore bin · '+g.p.iron
+  if(o.type==='chest')return g.p.stage===1&&carrying?'Put the ore back in the bin':!g.p.stage?'Take '+recipe()+' from the bin':'Ore bin · '+g.p.iron
   if(o.type==='coal')return (g.p.hands[0]==='coal'?'Return coal':'Take coal')+' · '+g.p.coal
   if(o.type==='forge'&&g.p.hands[0]==='coal')return 'Fuel the forge'
-  if(o.type==='forge')return carrying?'Set it in the forge':g.p.loc==='forge'?(g.pieceHot?'Take it out — with tongs':'Take the billet out'):'Forge'
+  if(o.type==='forge')return carrying?'Set it in the forge':g.p.loc==='forge'?(g.pieceHot?'Take it out — with tongs':'Take the ingot out'):'Forge'
   if(o.type==='bellows')return g.p.stage===2?'Pump the bellows':'Bellows'
-  if(o.type==='anvil')return carrying?'Set it on the anvil':g.p.loc==='anvil'?(g.p.hands[0]==='hammer'&&g.p.stage===5?'Hammer the blade':'Lift the blade'):'Anvil'
+  if(o.type==='anvil')return carrying?'Set it on the anvil':g.p.loc==='anvil'?(g.p.hands[0]==='hammer'&&g.p.stage===5?'Hammer the blade':'Lift the '+g.pieceName.toLowerCase()):'Anvil'
   if(o.type==='water')return carrying?'Quench the blade':'Water trough'
   if(o.type==='stone')return carrying&&g.p.stage===8?'Sharpen on the stone':'Whetstone'
  }
@@ -770,7 +770,7 @@ function putCoal(h,zone,pos){
  fx(zone==='forge'?'fire':'guard');afterSmith()
 }
 function depositAtBin(h){
- // Stage 4: a taken-but-unloaded billet let go at the ore bin goes
+ // Stage 4: raw ore let go at the ore bin goes
  // back into stock instead of onto the floor — game.js's returnIron
  // refunds the recipe to the bins.
  g.msg=''
@@ -969,7 +969,7 @@ function grabWith(h){
  for(const L of lumps)if(L.heldBy<0)consider(L,L.grp.position)
  if(!best&&!g.p.stage&&atBin(pos,BIN_C)){
   g.msg=''
-  if(g.takeIron(h)){fx('guard',.3);notify('Billet in hand — carry it to the forge',1.5);afterSmith()}
+  if(g.takeIron(h)){fx('guard',.3);notify('Iron ore in hand — carry it to the forge',1.5);afterSmith()}
   else{notify(g.msg||('You need '+recipe()));g.msg=''}
   return
  }
@@ -1066,7 +1066,7 @@ function triggerWith(h,down){
   }else if(carrying(h)&&g.p.stage===8&&room.piece&&room.piece.position.distanceTo(WHEEL_C)<.9)grindContact(0)
  }else if(g.p.hands[h]==='tongs'&&g.p.clamp&&room.piece){
   // Trigger released: the tongs open and the piece is placed where it is
-  // — or, at the ore bin with an unloaded billet, put back into stock.
+  // — or, at the ore bin with raw ore, put back into stock.
   if(g.p.stage===1&&atBin(room.piece.position,BIN_C)&&depositAtBin(h))return
   const zone=zoneAt(room.piece.position)
   g.msg=''
@@ -1303,10 +1303,10 @@ function useHome(o,physical){
   fx('guard',.2);equip();return true
  }
  if(type==='chest'){
-  if(g.p.stage===1&&carrying(h)){if(!depositAtBin(h))failMsg()} // clicking the bin with the billet in hand puts it back
+  if(g.p.stage===1&&carrying(h)){if(!depositAtBin(h))failMsg()} // clicking the bin with the ore in hand puts it back
   else if(g.p.stage)notify(g.objective)
   else if(g.p.hands[h])notify('Your hand is full — set down what it holds first')
-  else if(g.takeIron(h)){fx('guard',.3);notify('Billet in hand — carry it to the forge',1.5);afterSmith()}
+  else if(g.takeIron(h)){fx('guard',.3);notify('Iron ore in hand — carry it to the forge',1.5);afterSmith()}
   else{notify(g.msg||('You need '+recipe()));g.msg=''}
  }else if(type==='coal'){
   if(g.p.hands[h]==='coal')putCoal(h,'coal')
@@ -1338,7 +1338,7 @@ function useHome(o,physical){
   // boards while game.js turns the stroke into heat.
   pumpT=0
   if(g.pump()){fx('whoosh',-.5,.8);room.emit(-2.28,1.37,-2.67,0xffac34,12);refreshPiece(room,g)}
-  else{fx('whoosh',-.5,.4);notify('Work the bellows while the billet is in the forge',1.5)}
+  else{fx('whoosh',-.5,.4);notify('Work the bellows while the ingot is in the forge',1.5)}
  }else if(type==='water'){
   if(carrying(h))doDip()
   else notify('Carry the hot blade here and dip it in the trough')
@@ -1360,7 +1360,7 @@ function clickTool(h,kind){
   return
  }
  if(g.p.hands[h]==='coal'){notify('Return the coal or fuel the forge first');return}
- if(g.p.hands[h]==='piece'){notify('Your hand holds the billet — set it down first');return}
+ if(g.p.hands[h]==='piece'){notify('Set down the '+g.pieceName.toLowerCase()+' first');return}
  if(g.p.hands[h]==='tongs'&&g.p.clamp&&room.piece){
   const pz=[room.piece.position.x,.07,room.piece.position.z]
   if(!g.placePiece('floor',pz)){failMsg();return}
@@ -1407,6 +1407,7 @@ function poseItems(dt){
  }
  const sync=(t,grp,on)=>{t.hp=on?1:0;if(on){t.x=grp.position.x;t.y=grp.position.y;t.z=grp.position.z;t.labelHeight=t.y+.34}}
  if(itemTargets.length){
+  itemTargets[0].name=g.pieceName
   sync(itemTargets[0],P,loc==='forge'||loc==='anvil'||loc==='floor')
   sync(itemTargets[1],room.hammerItem,!g.p.hands.includes('hammer')&&g.packSlotOf('hammer')<0)
   sync(itemTargets[2],room.tongsItem,!g.p.hands.includes('tongs')&&g.packSlotOf('tongs')<0)
@@ -1535,7 +1536,7 @@ function swingContact(h,kind,line,sweep,half,speed){
   // resting on the anvil — physical contact, judged by game.js's rules.
   if(kind!=='hammer'||!room.piece||g.p.loc!=='anvil'||g.p.stage!==5||!g.p.hands.includes('hammer'))return false
   const c=V(-.28,1.14,-1.38)
-  // Register the head crossing the billet on the downstroke, never
+  // Register the head crossing the ingot on the downstroke, never
   // the wrist or handle brushing past it during the return stroke.
   if(sweep.end.y<sweep.start.y&&sweep.closestPointToPoint(c,true,V()).distanceTo(c)<.27)return strikeHammer(speed)
   return false
@@ -1724,7 +1725,7 @@ function frame(time,xframe){
   stepDrops(dt)
   enemies(dt)
   const heatEvent=g.heat(real)
-  if(heatEvent==='ready'){refreshPiece(room,g);equip();fx('parry');notify('In the green — take the billet out!',2.2)}
+  if(heatEvent==='ready'){refreshPiece(room,g);equip();fx('parry');notify('In the green — take the ingot out!',2.2)}
   else if(heatEvent==='scrap'){refreshPiece(room,g);equip();fx('down');notify(g.msg,2.6);g.msg=''}
   else refreshPiece(room,g)
   const toolKeyBefore=room.toolKey

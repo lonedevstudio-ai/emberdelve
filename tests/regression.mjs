@@ -2,11 +2,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Game} from '../game.js'
+import {refreshPiece} from '../world.js'
+import {group} from '../draw.js'
+import {lump} from '../models.js'
+import {Box3,Vector3} from '../three.module.min.js'
 import {falling,advanceFall,supportHeight} from '../physics.js'
 import {readSlot,writeSlot} from '../slots.js'
 
 for(const h of [0,1]){
- test('Billet and coal in different hands, fuel hand '+h,()=>{
+ test('Ore and coal in different hands, fuel hand '+h,()=>{
   const game=new Game()
   assert.ok(game.takeIron(1-h))
   assert.ok(game.takeCoal(h))
@@ -191,4 +195,41 @@ test('Legacy and malformed blade saves cannot equip out-of-range swords',()=>{
  assert.equal(g.swordRank,3)
  assert.deepEqual(g.p.shelf,[null,null,null,null,null])
  assert.equal(g.takeSword(0,2),false)
+})
+
+test('Bin ore matches mined iron until the forge accepts it and replaces it with one ingot',()=>{
+ const room={targets:[],piece:group(),bin:group()}
+ const game=new Game({coal:0,gold:6})
+ assert.ok(game.takeIron(0))
+ assert.match(game.objective,/coal bin is empty/)
+ assert.equal(game.placePiece('forge'),false)
+ refreshPiece(room,game)
+ const mined=lump(null,'iron',game.cost)
+ const ore=room.blade
+ assert.equal(game.pieceName,'Iron ore')
+ assert.deepEqual(ore.children[0].geometry.attributes.position.array,mined.children[0].geometry.attributes.position.array)
+ assert.deepEqual(ore.children[0].geometry.attributes.color.array,mined.children[0].geometry.attributes.color.array)
+ assert.ok(game.packStore(0,0))
+ const restored=new Game(structuredClone(game.p))
+ assert.ok(restored.packRetrieve(1,0))
+ assert.ok(restored.placePiece('floor',[0,.07,0]))
+ refreshPiece(room,restored)
+ assert.equal(room.blade,ore)
+ assert.ok(restored.grabPiece(0))
+ assert.ok(restored.returnIron(0))
+ refreshPiece(room,restored)
+ assert.equal(room.piece.children.length,0)
+ assert.ok(restored.takeIron(1))
+ assert.ok(restored.buyCoal())
+ assert.match(restored.objective,/ore to the forge/)
+ refreshPiece(room,restored)
+ assert.equal(restored.pieceName,'Iron ore')
+ assert.ok(restored.dropHand(1,'forge'))
+ refreshPiece(room,restored)
+ assert.equal(restored.pieceName,'Ingot')
+ assert.equal(restored.p.coal,2)
+ assert.equal(room.piece.children.length,1)
+ const size=new Box3().setFromObject(room.piece).getSize(new Vector3())
+ assert.ok(size.x>3*size.z && size.x>3*size.y)
+ assert.equal(restored.returnIron(1),false)
 })

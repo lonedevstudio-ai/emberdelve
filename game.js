@@ -67,7 +67,7 @@ export const swordNames=['Worn shortsword','Hearthsteel','Wolf’s tooth','Cinde
 export const zones=['Copper Hollows','Lantern Deep','Cobalt Vault','The Fault','Throne of Ash']
 export const stages=['stock','load','heat','take','place','hammer','lift','water','stone']
 export const stations=['chest','forge','forge','forge','anvil','anvil','anvil','water','stone']
-export const instruction=['Take iron from the ore bin','Carry the billet to the forge','Wait for the iron to melt','Lift the hot billet with tongs','Lay the billet on the anvil','Hammer the glowing blade','Lift the blade with tongs','Quench the blade in water','Sharpen the edge on the stone']
+export const instruction=['Take raw ore from the ore bin','Carry the ore to the forge','Pump the bellows to heat the ingot','Lift the hot ingot with tongs','Lay the ingot on the anvil','Hammer the glowing blade','Lift the blade with tongs','Quench the blade in water','Sharpen the edge on the stone']
 export function random(seed) {
   return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
 }
@@ -276,10 +276,10 @@ export class Game{
     let n=this.p.stage,p=this.p
     if(n===1&&!p.coal&&!p.fuelReady&&this.coalOut)return 'Put your coal in the forge or return it to the coal bin'
     if(n===1&&!p.coal&&!p.fuelReady)return 'The coal bin is empty — mine iron veins for coal, or buy coal at the shop'
-    if(n===1)return 'Carry the billet to the forge and set it in — loading burns 1 coal'
-    if(n===2)return p.cookDone?'Reheating — pump the bellows till it glows again, then take the billet out':'Pump the bellows — cooking '+Math.round(p.cook)+'% — take it out in the green (70–80%). Past 80% it scorches, at 100% it is scrap'
-    if(n===4)return 'Carry the billet to the anvil and set it down'+(p.temp<HOT_ENOUGH?' — it has gone cold: reheat it in the forge first':'')
-    if(n===5)return p.loc==='anvil'?'Hammer the blade — '+Math.round(100*p.n/this.hits)+'% shaped · '+Math.round(p.temp)+'° heat'+(p.temp<HOT_ENOUGH?' — TOO COLD: reheat at the forge':''):'Set the billet back on the anvil to hammer it — or carry it to the forge to reheat'
+    if(n===1)return 'Carry the ore to the forge and set it in — loading burns 1 coal'
+    if(n===2)return p.cookDone?'Reheating — pump the bellows till it glows again, then take the ingot out':'Pump the bellows — cooking '+Math.round(p.cook)+'% — take it out in the green (70–80%). Past 80% it scorches, at 100% it is scrap'
+    if(n===4)return 'Carry the ingot to the anvil and set it down'+(p.temp<HOT_ENOUGH?' — it has gone cold: reheat it in the forge first':'')
+    if(n===5)return p.loc==='anvil'?'Hammer the blade — '+Math.round(100*p.n/this.hits)+'% shaped · '+Math.round(p.temp)+'° heat'+(p.temp<HOT_ENOUGH?' — TOO COLD: reheat at the forge':''):'Set the ingot back on the anvil to hammer it — or carry it to the forge to reheat'
     if(n===6)return 'Lift the blade off the anvil — tongs if it glows — and carry it to the water trough'
     if(n===7)return 'Dip the blade in the water trough — best at mid-heat (45–70), now '+Math.round(p.temp)+'°'
     if(n===8)return p.grind>GREEN[1]?'Over-ground at '+Math.round(p.grind)+'% — press the trigger at the stone to take the blade as it is, or keep it on the wheel and risk the break':'Sharpen the edge on the stone — '+Math.round(p.grind)+'% · stop in the green (70–80%). At 100% the blade breaks'
@@ -422,6 +422,11 @@ export class Game{
   // ends in validateItems — FORGEBOUND's rule: one shared check that
   // re-verifies the item registration and repairs it, never patched at
   // one site in isolation, and never run per frame.
+  get pieceName(){
+    const stage=this.p.stage
+    if(!stage)return 'Workpiece'
+    return stage===1?'Iron ore':stage<=4?'Ingot':'Blade'
+  }
   get pieceHot(){return this.p.temp>=HOT_ENOUGH}
   okHand(hand){return hand===0||hand===1} // a hand is exactly 0 or 1: anything else (-1, .5, 'left', null) is not a hand at all, and every verb that takes one refuses it before touching state — an unguarded index writes p.hands[-1], an expando no verb or repair could see as a hand
   carrier(){const p=this.p;return p.loc==='hand'||p.loc==='tongs'?p.by:-1}
@@ -769,7 +774,7 @@ export class Game{
   releaseCoal(hand,zone){
     if(this.floor||!this.okHand(hand)||this.p.hands[hand]!=='coal')return false
     const p=this.p
-    if(zone==='forge'&&!p.fuelReady){p.fuelReady=true;this.msg='Coal ready for the next billet'}
+    if(zone==='forge'&&!p.fuelReady){p.fuelReady=true;this.msg='Coal ready for the next ingot'}
     else if(zone==='floor'){p.looseCoal++;this.msg='Coal set down'}
     else if(zone==='coal'||zone==='forge'){
       p.coal++;this.msg=zone==='forge'?'Already fuelled — extra coal returned':'Coal returned to the bin'
@@ -777,7 +782,7 @@ export class Game{
     p.hands[hand]='';this.changed();return true
   }
   takeIron(hand){
-    // Stage 4: taking from the ore bin. The billet the player carries IS
+    // Stage 4: taking from the ore bin. The ore the player carries IS
     // the iron — Emberdelve blades are recipe work, so one take draws a
     // blade's worth (cost iron, plus the rank's azurite) out of the bin
     // stock, and the bin's count falls by that much. An empty or short
@@ -805,7 +810,7 @@ export class Game{
     this.changed();this.validateItems('take');return true
   }
   returnIron(hand){
-    // The deposit: a billet that has been taken but not yet loaded can
+    // The deposit: raw ore taken but not yet loaded can
     // be put back in the ore bin, and its recipe returns to stock —
     // iron to the ore bin, azurite to its bin. Once it has been in the
     // forge the load has burned its coal and the smelt has begun;
@@ -816,7 +821,7 @@ export class Game{
     if(this.floor||p.stage!==1||this.carrier()!==hand)return false
     p.iron+=this.cost;p.crystal+=this.needGem
     this.resetWork();this.clearPiece();p.stage=0
-    this.msg='Billet back in the ore bin — '+p.iron+' iron in stock'
+    this.msg='Ore returned to the bin — '+p.iron+' iron in stock'
     this.changed();this.validateItems('return-iron');return true
   }
   grabPiece(hand){
@@ -858,10 +863,10 @@ export class Game{
     if(c<0)return false
     if(zone==='forge'){
       if(p.stage===1){
-        // One fuel per new billet. A hand-fed piece was already debited.
+        // One fuel per new ingot. A hand-fed piece was already debited.
         if(p.fuelReady)p.fuelReady=false
         else if(p.coal>0)p.coal--
-        else{this.msg='Load coal or refill the coal bin before placing the billet';return false}
+        else{this.msg='Load coal or refill the coal bin before loading the ore';return false}
       }else if(p.stage!==4&&p.stage!==5&&p.stage!==6){this.msg='No need — that piece is past the forge';return false}
       p.stage=2;this._ready=false;p.loc='forge'
     }else if(zone==='anvil'){
@@ -960,7 +965,7 @@ export class Game{
     return this.releaseTool(hand)
   }
   evalCook(){
-    // FORGEBOUND's verdict, judged once when the billet leaves the forge.
+    // FORGEBOUND's verdict, judged once when the ingot leaves the forge.
     const p=this.p
     if(p.cookDone)return
     p.cookDone=true
@@ -1061,7 +1066,7 @@ export class Game{
           if(p.cook>=GREEN[0]&&!this._ready){this._ready=true;event='ready'}
           if(p.cook>=100){
             this.resetWork();this.clearPiece();p.stage=0
-            this.msg='Overcooked — the billet cracked into scrap! The iron is lost'
+            this.msg='Overcooked — the ingot cracked into scrap! The iron is lost'
             this.changed();this.validateItems('scrap');return 'scrap'
           }
         }

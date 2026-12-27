@@ -1,7 +1,7 @@
 import * as T from "./three.module.min.js"
 import {Shape,V,group,canvas,canvasTex,sprite,dispose,clamp} from "./draw.js"
 import {random,HAMMER_SCALE,BELLOWS_SCALE,BELLOWS_SKIN} from "./game.js"
-import {animateGoblin,tool,tierMat} from "./models.js"
+import {animateGoblin,tool,tierMat,lump} from "./models.js"
 import {floor,smith,cavern,smithy,swordSlots} from "./scenery.js"
 const warm=(x,y,z,r=4)=>[x,y,z,r,3.4,1.28,.26],cold=(x,y,z,r=5)=>[x,y,z,r,.09,1.1,1.4]
 // Stage 3 physical-station contact, shared by main.js (which poses the
@@ -225,7 +225,7 @@ export function paintPack(w,g){
  c.fillText('BACKPACK',28,36)
  c.textAlign='right';c.fillStyle='#ffcd68';c.fillText('● '+g.p.gold,484,36)
  c.textAlign='center'
- const icon={hammer:'H',tongs:'T',piece:'P',blade:'B',ore:'◆',coal:'C'},label={hammer:'Hammer',tongs:'Tongs',piece:'Workpiece'}
+ const icon={hammer:'H',tongs:'T',piece:'P',blade:'B',ore:'◆',coal:'C'},label={hammer:'Hammer',tongs:'Tongs',piece:g.pieceName}
  for(let s=0;s<9;s++){
   const idx=page*9+s,cx=120+(s%3)*136,cy=134+Math.floor(s/3)*136,d=g.p.pack[idx]
   const lit=idx===hover
@@ -285,14 +285,15 @@ export function refreshPiece(w,g){
  if(w.coalBin){w.coalBin.visible=g.p.coal>0;w.coalBin.scale.setScalar(clamp(.63+g.p.coal*.06,.65,1))}
  if(w.azBin){w.azBin.visible=g.p.crystal>0;w.azBin.scale.setScalar(clamp(.63+g.p.crystal*.06,.65,1))}
  if(w.blade){dispose(w.blade);w.blade=null}
- // Stage 2: the piece is drawn around its own group origin — main.js
- // poses the group (forge mouth, anvil face, a hand, the tongs' tips,
- // the floor where it was set down). Same shapes Stage 1 drew at the
- // stations, plus the two it could not show: the cold billet in hand
- // (stage 1) and the carried billet on its way to the anvil (stage 4).
- const s=new Shape(),k=w.stage,hot=g.p.temp>=28
- if(k===1)s.box(0,0,0,.63,.127,.16,0x87959e,0,.021)
- else if(k===2||k===3)s.box(0,0,0,.63,.127,.16,k===3?0xffe178:0xf57726,0,.021,true)
+ // Keep the mined ore model until a fuelled forge accepts it. Only
+ // replace the visual so hand, tongs and backpack poses stay attached.
+ const k=w.stage
+ if(k===1){
+  w.blade=lump(w.piece,'iron',g.cost)
+  return
+ }
+ const s=new Shape(),hot=g.p.temp>=28
+ if(k===2||k===3)s.box(0,0,0,.63,.127,.16,k===3?0xffe178:0xf57726,0,.021,true)
  else if(k===4)s.box(0,0,0,.63,.127,.16,hot?0xf57726:0x87959e,0,.021,hot)
  else if(k===5||k===6){
   const u=k===6?1:w.count/g.hits
