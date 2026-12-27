@@ -35,8 +35,28 @@ export function label(parent,text,w=1.6,h=.35){
   }else{
    ctx.fillStyle=c;ctx.beginPath();ctx.moveTo(243,83);ctx.lineTo(269,83);ctx.lineTo(256,103);ctx.fill()
   }
+  map.needsUpdate=true
  }
  s.paint(text);return s
+}
+// The bins sit against the west wall and face +X. These plaques are
+// fixed to the wood, independent of the pile height and the station tags.
+const binFields={chest:'iron',coal:'coal',azurite:'crystal'}
+function binPlaque(parent,o){
+ const c=canvas(512,216),ctx=c.getContext('2d'),map=canvasTex(c)
+ const m=new T.Mesh(new T.PlaneGeometry(.68,.287),new T.MeshBasicMaterial({map,fog:false}))
+ m.rotation.y=Math.PI/2;m.position.set(o.x+.626,.54,o.z);parent.add(m)
+ let last
+ return count=>{
+  if(last===count)return
+  last=count
+  ctx.fillStyle='#091823';ctx.fillRect(0,0,512,216)
+  ctx.lineWidth=6;ctx.strokeStyle='#cd9b59';ctx.strokeRect(7,7,498,202)
+  ctx.textAlign='center';ctx.font='bold 46px Jost, sans-serif';ctx.fillStyle='#f1c079'
+  ctx.fillText(o.name.toUpperCase(),256,62,470)
+  ctx.font='bold 126px Jost, sans-serif';ctx.fillStyle='#fff4da';ctx.fillText(String(count),256,184,470)
+  map.needsUpdate=true
+ }
 }
 export function build(scene,g){
  const cave=g.floor>0,rng=random(cave?g.run.seed+112*g.floor:18)
@@ -60,7 +80,10 @@ export function build(scene,g){
  for(let o of w.targets){
   o.y??=o.type==='foe'?o.model.size*.88:.934
   o.tag=label(w.root,o.name)
+  if(binFields[o.type])o.paintCount=binPlaque(w.root,o)
   o.labelHeight=o.type==='foe'?o.model.size*1.63:o.type==='ore'?1.62:o.type==='gate'?2.21:o.type==='anvil'?1.37:o.type==='stone'?1.71:o.y+.48
+  o.tag.position.set(o.x,o.labelHeight,o.z)
+  o.tag.visible=false
  }
  // Stage 2: the smithy's physical items — the workpiece and the two
  // tools as real world objects. main.js poses them every frame from the
@@ -229,6 +252,7 @@ export function refreshPiece(w,g){
  const key=g.p.stage+'/'+g.p.n+'/'+Math.round(g.p.grind)+'/'+Math.round(g.p.temp/12)+'/'+g.p.iron+'/'+g.p.coal+'/'+g.p.crystal
  if(g.floor||w.key===key||!w.piece)return
  w.key=key;w.stage=g.p.stage;w.count=g.p.n
+ for(const o of w.targets)if(o.paintCount)o.paintCount(g.p[binFields[o.type]])
  w.bin.visible=g.p.iron>0;w.bin.scale.setScalar(clamp(.63+g.p.iron*.093,.65,1))
  if(w.coalBin){w.coalBin.visible=g.p.coal>0;w.coalBin.scale.setScalar(clamp(.63+g.p.coal*.06,.65,1))}
  if(w.azBin){w.azBin.visible=g.p.crystal>0;w.azBin.scale.setScalar(clamp(.63+g.p.crystal*.06,.65,1))}
@@ -304,9 +328,7 @@ export function animate(w,g,t,dt,eye,selected){
   // Stage 4: the bins wear their counts, FORGEBOUND-style — the number is
   // part of the label's text, and label paint is keyed, so a bin's board
   // repaints only on the frame its stock actually changes.
-  if(o.type==='chest')title='Ore bin · '+g.p.iron
-  else if(o.type==='coal')title='Coal bin · '+g.p.coal
-  else if(o.type==='azurite')title='Azurite bin · '+g.p.crystal // Stage 8: the third bin wears its count like the other two
+  if(o.paintCount)title=o.name+' · '+g.p[binFields[o.type]]
   else if(o.type==='stand')title=g.p.gear.shield==='stand'?'Shield stand · shield home':'Shield stand'
   else if(o.type==='orders')title=g.p.order?'Orders · '+g.p.order.have+' / '+g.p.order.need+' delivered':'Order board' // Stage 6: the board wears the live order, like the bins wear their counts
   // Station bars in the same label idiom: cook % at the forge and sharpness %

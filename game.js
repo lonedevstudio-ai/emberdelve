@@ -74,7 +74,7 @@ export function fresh(){
   // Stage 4: a new game seeds the bins — 3 iron in the ore bin (a first
   // blade's worth at rank 0) and 3 coal in the coal bin. After that the
   // bins only fill from what is mined and banked at the gate.
-  return {rank:0,iron:3,crystal:0,gold:0,coal:3,up:[0,0,0,0,0,0],tiers:{hammer:1,pick:1,tongs:1,bellows:1,stone:1},runs:0,wins:0,best:0,kills:0,stage:0,n:0,heat:0,alloy:false,blades:0,
+  return {rank:0,iron:3,crystal:0,gold:0,coal:3,looseCoal:0,fuelReady:false,up:[0,0,0,0,0,0],tiers:{hammer:1,pick:1,tongs:1,bellows:1,stone:1},runs:0,wins:0,best:0,kills:0,stage:0,n:0,heat:0,alloy:false,blades:0,
   temp:0,cook:0,cookQ:.25,cookDone:false,quenchQ:0,grind:0,grindQ:.25,hot:0,cold:0,tot:0,grade:'',gradeDmg:0,
   loc:'none',by:-1,hands:['',''],clamp:false,drop:[-2.28,.07,-1.55],
   // Stage 6: the physical backpack's 27 slots (null or a descriptor:
@@ -222,6 +222,7 @@ export class Game{
       this.p.tiers={hammer:1+(u[1]||0),pick:1+(u[4]||0),tongs:1,bellows:1+(u[0]||0),stone:1+(u[3]||0)}
     }
     this.validateItems('load')
+    this.tidyCoal()
     // Stage 7 (checker Pass 3, then Pass 1 restarted): hp is read
     // from maxHP only AFTER the load sweep has repaired the Mail
     // rank — never before it. The constructor once read it on its
@@ -269,7 +270,8 @@ export class Game{
     }
     if(!this.p.stage&&!this.stock)return this.p.iron<this.cost?(this.p.iron?'The ore bin holds '+this.p.iron+' of '+this.cost+' iron — mine more and bank it at the gate':'The ore bin is empty — enter the mine, and bank what you find at the gate'):'A blade of this rank needs azurite — the blue veins in the deep hold it'
     let n=this.p.stage,p=this.p
-    if(n===1&&!p.coal)return 'The coal bin is empty — mine iron veins for coal, or buy coal at the shop'
+    if(n===1&&!p.coal&&!p.fuelReady&&this.coalOut)return 'Put your coal in the forge or return it to the coal bin'
+    if(n===1&&!p.coal&&!p.fuelReady)return 'The coal bin is empty — mine iron veins for coal, or buy coal at the shop'
     if(n===1)return 'Carry the billet to the forge and set it in — loading burns 1 coal'
     if(n===2)return p.cookDone?'Reheating — pump the bellows till it glows again, then take the billet out':'Pump the bellows — cooking '+Math.round(p.cook)+'% — take it out in the green (70–80%). Past 80% it scorches, at 100% it is scrap'
     if(n===4)return 'Carry the billet to the anvil and set it down'+(p.temp<HOT_ENOUGH?' — it has gone cold: reheat it in the forge first':'')
@@ -285,6 +287,7 @@ export class Game{
     // is a smithy idea. The Stage 8 loadout (gear, pickLoc, the
     // pack's carriage) is NOT touched — you drop into the cave with
     // exactly what you are holding and wearing, by the user's rule.
+    this.tidyCoal()
     this.p.hands=['',''];this.p.clamp=false;this.validateItems('start')
     this.run={seed,gold:0,iron:0,crystal:0,coal:0,kills:0,mods:[]};this.p.runs++
     this.hp=this.maxHP;this.enter(1);return true
@@ -365,7 +368,7 @@ export class Game{
     if(this.floor)return false
     this.validateItems('buy-coal') // judge the bin and the purse on repaired state, never a hand-corrupted count — the buyTier precedent; on legitimate state the sweep changes nothing
     if(this.p.gold<6)return false
-    if(this.p.coal>996){this.msg='The coal bin is FULL — it holds '+this.p.coal+' of the 999 pieces it can take. Burn some at the forge before buying more';return false}
+    if(this.p.coal+this.coalOut>996){this.msg='The coal bin is FULL — it holds '+this.p.coal+' of the 999 pieces it can take. Burn some at the forge before buying more';return false}
     this.p.gold-=6;this.p.coal+=3;this.changed();this.validateItems('buy-coal');return true
   }
   buy(i){
@@ -560,7 +563,9 @@ export class Game{
     // a mismatched pair repairs to the grade's own damage.
     {const gd=p.grade==='Masterwork'?4:p.grade==='Rough'?-2:0
      if(p.gradeDmg!==gd){p.gradeDmg=gd;fix()}}
-    for(let h=0;h<2;h++)if(!['','piece','hammer','tongs'].includes(p.hands[h])){p.hands[h]='';fix()}
+    if(typeof p.fuelReady!=='boolean'){p.fuelReady=false;fix()}
+    if(!Number.isInteger(p.looseCoal)||p.looseCoal<0||p.looseCoal>999){p.looseCoal=0;fix()}
+    for(let h=0;h<2;h++)if(!['','piece','hammer','tongs','coal'].includes(p.hands[h])){p.hands[h]='';fix()}
     // Stray properties on the hands array are not hands: a bad index
     // (takeIron(-1) before the verb guards) wrote its claim to
     // p.hands[-1], an expando the index checks below then BELIEVED —
@@ -573,7 +578,7 @@ export class Game{
     // piece claim now, in one pass — never trust p.hands[p.by] to
     // vouch for a by that is not 0 or 1.
     if((p.loc==='hand'||p.loc==='tongs')&&p.by!==0&&p.by!==1){p.loc='floor';p.clamp=false;p.by=-1;if(p.hands[0]==='piece')p.hands[0]='';if(p.hands[1]==='piece')p.hands[1]='';fix()}
-    if(p.hands[0]&&p.hands[0]===p.hands[1]&&p.hands[0]!=='piece'){p.hands[1]='';fix()} // one hammer, one tongs: never in both hands at once
+    if(p.hands[0]&&p.hands[0]===p.hands[1]&&p.hands[0]!=='piece'&&p.hands[0]!=='coal'){p.hands[1]='';fix()} // one hammer, one tongs: never in both hands at once
     if(!p.stage){ // no workpiece exists: nothing can be carrying it
       if(p.loc!=='none'||p.clamp||p.hands.includes('piece')){p.loc='none';p.clamp=false;p.by=-1;if(p.hands[0]==='piece')p.hands[0]='';if(p.hands[1]==='piece')p.hands[1]='';fix()}
     }else if(p.loc==='hand'){
@@ -729,6 +734,34 @@ export class Game{
     if(fixed)this.changed()
     return fixed
   }
+  // Keep the smithy's stock independent of mine loot. Out-of-bin pieces
+  // reserve their space so shopping never prevents returning a held coal.
+  get coalOut(){return this.p.looseCoal+Number(this.p.hands[0]==='coal')+Number(this.p.hands[1]==='coal')}
+  tidyCoal(){
+    const p=this.p
+    if(!this.coalOut)return
+    p.coal=Math.min(999,p.coal+this.coalOut);p.looseCoal=0
+    for(let h=0;h<2;h++)if(p.hands[h]==='coal')p.hands[h]=''
+    this.changed()
+  }
+  takeCoal(hand,fromFloor=false){
+    if(this.floor||!this.okHand(hand))return false
+    this.validateItems('take-coal')
+    const p=this.p,source=fromFloor?'looseCoal':'coal'
+    if(!this.loadoutFree(hand)||p.packBy===hand){this.msg='Set down what you are holding first';return false}
+    if(!p[source]){this.msg='No coal here — mine iron veins or buy coal at the shop';return false}
+    p[source]--;p.hands[hand]='coal';this.changed();return true
+  }
+  releaseCoal(hand,zone){
+    if(this.floor||!this.okHand(hand)||this.p.hands[hand]!=='coal')return false
+    const p=this.p
+    if(zone==='forge'&&!p.fuelReady){p.fuelReady=true;this.msg='Coal ready for the next billet'}
+    else if(zone==='floor'){p.looseCoal++;this.msg='Coal set down'}
+    else if(zone==='coal'||zone==='forge'){
+      p.coal++;this.msg=zone==='forge'?'Already fuelled — extra coal returned':'Coal returned to the bin'
+    }else return false
+    p.hands[hand]='';this.changed();return true
+  }
   takeIron(hand){
     // Stage 4: taking from the ore bin. The billet the player carries IS
     // the iron — Emberdelve blades are recipe work, so one take draws a
@@ -747,7 +780,7 @@ export class Game{
     // before it dereferences; on legitimate state the sweep
     // changes nothing, so no legitimate call is affected.
     this.validateItems('take')
-    if(this.floor||p.stage||p.hands[hand])return false
+    if(this.floor||p.stage||!this.loadoutFree(hand))return false
     if(!this.stock){
       if(p.iron<this.cost)this.msg=p.iron?'The ore bin holds only '+p.iron+' iron — a blade needs '+this.cost+'. Mine more and bank it at the gate':'The ore bin is EMPTY — mine iron in the caves and bank it at the gate to refill it'
       else this.msg='This rank needs '+this.needGem+' azurite from its bin — the blue veins in the deep hold it'
@@ -762,9 +795,7 @@ export class Game{
     // be put back in the ore bin, and its recipe returns to stock —
     // iron to the ore bin, azurite to its bin. Once it has been in the
     // forge the load has burned its coal and the smelt has begun;
-    // there is nothing to put back. (Coal has no carried form in
-    // Emberdelve — the forge load draws it from the coal bin directly,
-    // Stage 1's rule — so the ore bin is the only deposit there is.)
+    // there is nothing to put back. Fuel is accounted for separately.
     const p=this.p
     if(!this.okHand(hand))return false
     this.validateItems('return-iron') // entry sweep, as in takeIron: clearPiece below dereferences the hands
@@ -780,7 +811,7 @@ export class Game{
     const p=this.p
     if(!this.okHand(hand))return false
     this.validateItems('grab-piece') // entry sweep, as in takeIron: the guard below and takePiece dereference the hands
-    if(this.floor||!p.stage||p.hands[hand])return false
+    if(this.floor||!p.stage||!this.loadoutFree(hand))return false
     if(p.loc!=='forge'&&p.loc!=='anvil'&&p.loc!=='floor')return false
     if(this.pieceHot){this.msg='Too hot to touch — grip the tongs, then hold the trigger closed on the metal';return false}
     return this.takePiece(hand,false)
@@ -813,11 +844,10 @@ export class Game{
     if(c<0)return false
     if(zone==='forge'){
       if(p.stage===1){
-        // Loading the forge draws one coal from the coal bin: an empty
-        // bin means no fuel, no heat — and the refusal keeps the billet
-        // in the player's hand, as every placement refusal does.
-        if(p.coal<1){this.msg='The coal bin is EMPTY — no fuel for the forge. Mine iron veins for coal, or buy it at the shop';return false}
-        p.coal--
+        // One fuel per new billet. A hand-fed piece was already debited.
+        if(p.fuelReady)p.fuelReady=false
+        else if(p.coal>0)p.coal--
+        else{this.msg='Load coal or refill the coal bin before placing the billet';return false}
       }else if(p.stage!==4&&p.stage!==5&&p.stage!==6){this.msg='No need — that piece is past the forge';return false}
       p.stage=2;this._ready=false;p.loc='forge'
     }else if(zone==='anvil'){
@@ -877,7 +907,7 @@ export class Game{
     const p=this.p
     if(!this.okHand(hand))return false
     this.validateItems('grab-tool') // entry sweep, as in takeIron: the guard below dereferences the hands (includes)
-    if(this.floor||p.hands[hand]||p.hands.includes(kind))return false
+    if(!['hammer','tongs'].includes(kind)||this.floor||!this.loadoutFree(hand)||p.hands.includes(kind)||this.packSlotOf(kind)>=0)return false
     p.hands[hand]=kind
     this.changed();this.validateItems('grab-tool');return true
   }
@@ -899,6 +929,7 @@ export class Game{
     this.validateItems('drop') // entry sweep, as in takeIron: what the hand holds is read off the hands below
     const p=this.p,held=p.hands[hand]
     if(!held)return false
+    if(held==='coal')return this.releaseCoal(hand,zone)
     if(held==='piece'){
       // The same floor fallback as the tongs path below: a let-go always
       // sets the piece down somewhere legal. Without it, a refused
@@ -1086,7 +1117,7 @@ export class Game{
   // the shoulder it was drawn from — so a hand never holds two
   // things and nothing is ever duplicated or stranded.
   gearHand(hand){const p=this.p;return p.gear.sword==='hand'+hand?'sword':p.gear.shield==='hand'+hand?'shield':p.pickLoc==='hand'+hand?'pick':''}
-  loadoutFree(hand){return !this.p.hands[hand]&&!this.gearHand(hand)}
+  loadoutFree(hand){return this.p.packBy!==hand&&!this.p.hands[hand]&&!this.gearHand(hand)}
   stowHeldHome(hand){
     const p=this.p,held=this.gearHand(hand)
     if(held==='pick'){p.pickLoc='shoulder'+(this.pickFrom??1);return true}
@@ -1156,11 +1187,11 @@ export class Game{
     p.packLoc='held';p.packBy=hand
     this.changed();this.validateItems('pack-take');return true
   }
-  swingPack(hand){
+  swingPack(hand,side=hand){
     const p=this.p
     if(!this.okHand(hand))return false
     this.validateItems('pack-swing') // entry sweep, as in takeIron
-    if(p.packLoc!=='back'||!this.packSideOk(hand)||!this.loadoutFree(hand))return false
+    if(p.packLoc!=='back'||!this.okHand(side)||!this.packSideOk(side)||!this.loadoutFree(hand))return false
     p.packLoc='held';p.packBy=hand
     this.changed();this.validateItems('pack-swing');return true
   }

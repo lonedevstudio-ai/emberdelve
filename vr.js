@@ -13,13 +13,15 @@ function line(ctx,text,x,y,n,color,font,max){
 export function makeXR(renderer,rig,scene,cam,api){
  const xr=renderer.xr,ray=new T.Raycaster(),q=new T.Quaternion()
  xr.enabled=true;xr.setReferenceSpaceType('local-floor');xr.setFramebufferScaleFactor(.92)
- const modal=panel(1024,1024,1.42,scene),hud=panel(856,166,.71,scene)
+ const modal=panel(1024,1024,1.42,scene)
  const cursor=new T.Mesh(new T.SphereGeometry(.009,8,6),new T.MeshBasicMaterial({color:0xffcd73,depthTest:false,fog:false}))
  cursor.renderOrder=41;cursor.visible=false;scene.add(cursor)
  let hoop=new T.Mesh(new T.RingGeometry(.223,.259,32),new T.MeshBasicMaterial({color:0x6be6ff,side:T.DoubleSide,fog:false}))
  hoop.rotation.x=-Math.PI/2;hoop.visible=false;scene.add(hoop)
- const hands={},records=[]
- let ready=false,bounds=[],hover=-1,menu=null,oldText='',snap=false,cool=0,menuGrace=0
+ const hands={},pendingRelease=[false,false],pendingOpen=[false,false]
+ let offCentre=0,settle=0
+ const menuDir=V(),flatLook=V(),offset=V()
+ let ready=false,bounds=[],hover=-1,menu=null,snap=false,cool=0,menuGrace=0
  // Stage 8: swing tracking is per hand now — the sword or pick can
  // ride in either hand, so each hand keeps its own previous tip.
  const prevs={0:null,1:null},prevBases={0:null,1:null}
@@ -36,7 +38,7 @@ export function makeXR(renderer,rig,scene,cam,api){
   const obj=xr.getController(i),grip=xr.getControllerGrip(i)
   rig.add(obj,grip)
   const rec={obj,grip,keys:[],input:null}
-  records.push(rec)
+
   obj.addEventListener('connected',e=>{
    let hand=e.data.handedness
    if(hand!=='left'&&hand!=='right')return
@@ -47,21 +49,35 @@ export function makeXR(renderer,rig,scene,cam,api){
   })
  }
  xr.addEventListener('sessionstart',()=>{
-   xr.setFoveation(.5);ready=false;prevs[0]=prevs[1]=null;cool=.5;snap=false;oldText=''
+   xr.setFoveation(.5);reset();prevs[0]=prevs[1]=null;cool=.5;snap=false
    const session=xr.getSession()
-   session.addEventListener('visibilitychange',()=>{if(session.visibilityState!=='visible'&&!menu)api.pause()})
+   const space=xr.getReferenceSpace()
+   const reanchor=()=>{if(menu)offCentre=1}
+   space?.addEventListener('reset',reanchor)
+   session.addEventListener('end',()=>space?.removeEventListener('reset',reanchor),{once:true})
+   session.addEventListener('visibilitychange',()=>{
+    if(session.visibilityState==='visible')reanchor()
+    else if(!menu)api.pause()
+   })
  })
  xr.addEventListener('sessionend',()=>{
-   ready=false;beam.visible=cursor.visible=hoop.visible=hud.visible=modal.visible=false
+   ready=false;beam.visible=cursor.visible=hoop.visible=modal.visible=false
    menu=null;api.end()
  })
  function setMenu(v){
-  menu=v;hover=-1;menuGrace=.22;modal.visible=!!v
+  menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
   if(!v)return
-  cam.getWorldPosition(head);cam.getWorldDirection(hd);hd.y=0;hd.normalize()
-  modal.position.copy(head).addScaledVector(hd,1.59);modal.position.y-=.061
-  modal.lookAt(head);modal.updateMatrixWorld()
   paint()
+  if(ready)anchorMenu()
+ }
+ function anchorMenu(){
+  cam.getWorldPosition(head);cam.getWorldDirection(hd)
+  flatLook.set(hd.x,0,hd.z)
+  if(flatLook.lengthSq()<.04)return
+  menuDir.copy(flatLook).normalize()
+  modal.position.copy(head).addScaledVector(menuDir,1.59);modal.position.y-=.061
+  modal.lookAt(head);modal.updateMatrixWorld()
+  modal.visible=true;offCentre=0;menuGrace=.22
  }
  function paint(){
    if(!menu)return
@@ -73,7 +89,11 @@ export function makeXR(renderer,rig,scene,cam,api){
    line(ctx,menu.kicker.toUpperCase(),512,65,30,'#ecb567','Jost',875)
    line(ctx,menu.title,512,145,74,'#fff0c9','Royal',875)
    let lines=[]
-   ctx.font='32px Jost'
+   // Long guide pages must leave space for real, hittable buttons.
+   let font=32
+   do{
+   lines=[]
+   ctx.font=font+'px Jost'
    for(let row of menu.text.split('\n')){
     let buff=''
     for(let word of row.split(' ')){
@@ -82,8 +102,11 @@ export function makeXR(renderer,rig,scene,cam,api){
     }
     lines.push(buff)
    }
-   lines.forEach((l,i)=>line(ctx,l,512,207+i*39,32,'#f0e5d0','Jost',910))
-   let items=menu.items,top=211+lines.length*39,hh=Math.min(136,(961-top)/items.length)
+   if(lines.length*(font+6)<=750-Math.min(234,menu.items.length*78)||font<=14)break
+   font-=2
+   }while(true)
+   lines.forEach((l,i)=>line(ctx,l,512,207+i*(font+6),font,'#f0e5d0','Jost',910))
+   let items=menu.items,top=211+lines.length*(font+6),hh=Math.min(136,(961-top)/items.length)
    bounds=[]
    items.forEach((item,i)=>{
     let y=top+i*hh
@@ -121,34 +144,64 @@ export function makeXR(renderer,rig,scene,cam,api){
   prevs[0]=prevs[1]=null;cool=.27;rig.updateMatrixWorld()
  }
  function reset(){
-  ready=false;prevs[0]=prevs[1]=null;cool=.55
+  pendingRelease.fill(false);pendingOpen.fill(false)
+  ready=false;modal.visible=false;settle=0;offCentre=0;prevs[0]=prevs[1]=null;cool=.55
  }
  function step(dt,frame){
-  if(!frame)return
+  if(!frame)return false
   // Read the current centre pose without applying any camera shake or artificial tilt.
   const pose=frame.getViewerPose(xr.getReferenceSpace())
-  if(!pose)return
+  if(!pose){settle=0;return false}
   const pt=pose.transform.position,rt=pose.transform.orientation
   cam.position.set(pt.x,pt.y,pt.z);cam.quaternion.set(rt.x,rt.y,rt.z,rt.w)
   if(!ready){
     const forward=V(0,0,-1).applyQuaternion(cam.quaternion)
+    // local-floor may report a placeholder pose while Quest enters VR.
+    // Leave the room origin alone until head height and yaw are usable.
+    if(!Number.isFinite(pt.x+pt.y+pt.z+forward.x+forward.z)||pt.y<.15||Math.hypot(forward.x,forward.z)<.2){settle=0;return false}
+    if(menu&&(settle+=dt)<.16)return false
     const x=rig.position.x,z=rig.position.z
     rig.rotation.y=Math.atan2(forward.x,-forward.z)
     rig.position.y=api.seated()?Math.max(0,1.55-pt.y):0
     moveHeadTo(x,z);ready=true
-    if(menu)setMenu(menu)
+    if(menu)anchorMenu()
   }
   rig.updateMatrixWorld();cam.getWorldPosition(head);cam.getWorldDirection(hd)
   const l=hands.left,r=hands.right,a=read(l),b=read(r)
   cool=Math.max(0,cool-dt);menuGrace-=dt
-  beam.visible=false;hoop.visible=false;hud.visible=false;cursor.visible=false
-  // Stage 8: pause lives on the LEFT controller's menu (≡) button —
-  // the extra gamepad button past the standard six (index 6 on the
-  // left Touch pad), FORGEBOUND's pause control. B/Y no longer pause.
-  if(a.edge[6]){if(menu)api.close();else api.pause();return}
+  beam.visible=false;hoop.visible=false;cursor.visible=false
+  // B and Y work on standard six-button Touch mappings. Keep the
+  // optional left menu button too. Pause is shared by both rooms.
+  const pausePressed=a.edge[5]||b.edge[5]||a.edge[6]
   api.gripState?.('left',!!a.button[1]);api.gripState?.('right',!!b.button[1])
-  point(r||l)
+  if(menu||pausePressed){
+   // Remember releases while paused. Never run a drop or a forge action
+   // underneath a menu, and never strand an object after resuming.
+   for(const [i,input] of [[0,a],[1,b]]){
+    if(input.up[1])pendingRelease[i]=true
+    if(input.up[0])pendingOpen[i]=true
+   }
+   prevs[0]=prevs[1]=null
+   if(pausePressed){if(menu)api.close();else api.pause();return}
+  }else{
+   for(const [i,input] of [[0,a],[1,b]]){
+    if(pendingRelease[i])input.up[1]=!input.button[1]
+    if(pendingOpen[i])input.up[0]=!input.button[0]
+    pendingRelease[i]=pendingOpen[i]=false
+   }
+  }
+  point(a.edge[0]&&!b.edge[0]?l:r||l)
   if(menu){
+   // Stay world-locked for aiming. Recover after a tracking jump or
+   // sustained turn away, without making the pointer chase every nod.
+   flatLook.set(hd.x,0,hd.z)
+   offset.subVectors(modal.position,head)
+   const lost=offset.dot(menuDir)<.84||offset.dot(menuDir)>2.35||
+     Math.abs(offset.y)>.5||Math.abs(offset.x*menuDir.z-offset.z*menuDir.x)>.66||
+     (flatLook.lengthSq()>.04&&flatLook.normalize().dot(menuDir)<.78)
+   if(!modal.visible||offCentre>=.4)anchorMenu()
+   else offCentre=lost?offCentre+dt:0
+   if(!modal.visible)return
    const p=ray.intersectObject(modal)[0]
    let h=-1
    if(p){
@@ -209,11 +262,16 @@ export function makeXR(renderer,rig,scene,cam,api){
    // Pointed at the gate or the shop, a trigger pull still talks to
    // them (that is how a VR player descends); everywhere else the
    // trigger is the clamp/press hand.
-   const talk=target&&(target.type==='gate'||target.type==='shop'||target.type==='orders') // Stage 6: the order board is talked to, like the gate and the shop — the pack is grabbed, not talked to
-   if(a.edge[0]){if(talk)api.act(target);else api.trigger?.('left',true)}
-   if(a.up[0])api.trigger?.('left',false)
-   if(b.edge[0]){if(talk)api.act(target);else api.trigger?.('right',true)}
-   if(b.up[0])api.trigger?.('right',false)
+   for(const [rec,input,side] of [[l,a,'left'],[r,b,'right']]){
+    if(input.edge[0]){
+     point(rec)
+     const hit=api.pick(ar,ad)
+     if(!api.toolHeld(side)&&hit&&['gate','shop','orders'].includes(hit.type)){
+      api.act(hit);if(menu||api.combat())return
+     }else api.trigger?.(side,true)
+    }
+    if(input.up[0])api.trigger?.(side,false)
+   }
   }else{
   point(r||l)
   let target=api.pick(ar,ad)
@@ -252,25 +310,7 @@ export function makeXR(renderer,rig,scene,cam,api){
    }
    prevs[h]=toolTip.clone();prevBases[h]=base.clone();priorRig.copy(rig.position)
   }
-  let [stats,goal,hint]=api.hud(),text=stats+goal+hint
-  if(text!==oldText){
-   const ctx=hud.ctx;ctx.clearRect(0,0,856,166);ctx.fillStyle='#071114de';ctx.fillRect(0,0,856,166)
-   ctx.strokeStyle='#af814b';ctx.lineWidth=3;ctx.strokeRect(2,2,852,162);ctx.textAlign='center'
-   line(ctx,stats,428,44,32,'#ffd58f','Jost',818)
-   line(ctx,goal,428,95,38,'#fff0d1','Jost',818)
-   line(ctx,hint,428,139,30,'#aee2eb','Jost',818)
-   hud.refresh();oldText=text
-  }
-  hud.visible=!menu
-  let heading=V(hd.x,0,hd.z).normalize()
-  if(api.wrist?.()&&l?.grip.visible){
-   l.grip.getWorldPosition(hud.position);hud.position.y+=.14
-   hud.scale.setScalar(.42)
-  }else{
-   hud.scale.setScalar(.93)
-   hud.position.copy(head).addScaledVector(heading,1.11);hud.position.y-=.64
-  }
-  hud.lookAt(head)
+
  }
  return {step,setMenu,pulse,reset,moveHeadTo,get hands(){return hands}}
 }
