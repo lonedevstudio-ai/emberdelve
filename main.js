@@ -793,8 +793,8 @@ function packSlotNear(h,lootOnly=false){
   if(!d)continue
   if(lootOnly&&d.k!=='ore'&&d.k!=='coal')continue
   pack.packAnchors[s].getWorldPosition(tv2)
-  const d=pos.distanceTo(tv2)
-  if(d<bd){bd=d;best=idx}
+  const dist=pos.distanceTo(tv2)
+  if(dist<bd){bd=dist;best=idx}
  }
  return best
 }
