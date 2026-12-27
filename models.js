@@ -100,12 +100,32 @@ export function tool(parent,kind,rank=0,bare=false,metal=null,headScale=1){
  }
  s.mesh(o);return o
 }
+export function lump(parent,kind,n=1){
+ // Stage 8: a mined piece as a physical thing — the lump a broken
+ // seam drops, the hand carries, and the worn pack stores. Iron is
+ // the seam's orange-brown rock, azurite its blue crystal, coal the
+ // coal bin's near-black lumps; all baked vertex colours, like
+ // everything else in Emberdelve. A bigger yield is a bigger lump.
+ const o=group(parent),s=new Shape()
+ const k=.8+Math.min(n,6)*.07
+ if(kind==='azurite'){
+  s.rock(0,.07,0,.16,.13,.15,0x33394b,.4)
+  s.gem(V(0,.1,0),V(.03,.3,0),.075,0x27dffb,true)
+  s.gem(V(-.07,.09,.03),V(-.11,.2,.05),.045,0x478fe3,true)
+  s.gem(V(.07,.08,-.03),V(.12,.17,-.05),.04,0x27dffb,true)
+ }else if(kind==='coal'){
+  for(let i=0;i<4;i++)s.rock((i%2?.07:-.07),.06,(i<2?.06:-.06),.13,.11,.12,i%3?0x23242c:0x3a3f4a,i*1.3)
+ }else{
+  for(let i=0;i<4;i++)s.rock((i%2?.07:-.07),.06,(i<2?.06:-.06),.14,.12,.13,i%3?0xb1632e:0xf79947,i*1.7)
+ }
+ s.mesh(o);o.scale.setScalar(k);return o
+}
 export function goblin(parent,f){
  const root=group(parent,f.x,0,f.z),body=group(root,0,.61,0),head=group(body,0,.42,.08)
  const sh=new Shape()
  sh.cyl(0,.029,0,.383,.004,0x161c23,12)
  sh.mesh(root)
- const size=f.boss?1.58:f.brute?1.18:1
+ const size=(f.boss?1.58:f.brute?1.18:1)*.9 // Stage 8: every cave enemy stands 10% smaller — size only (hp, damage, speed untouched). The scale rides on the root, and `size` is what the swing sweep, the target ray and the label heights all measure, so hits register on exactly what the player sees. Grimjaw shrinks with the rest — no reason found for the boss to differ.
  root.scale.setScalar(size)
  const skin=f.boss?0x958457:f.brute?0x7e9d48:0x92b550,dark=tint(skin,.64),high=tint(skin,1.2),trim=f.boss?gold:brass
  const cap=f.boss?0x732124:f.brute?iron:0x552f28

@@ -19,7 +19,11 @@ export function makeXR(renderer,rig,scene,cam,api){
  let hoop=new T.Mesh(new T.RingGeometry(.223,.259,32),new T.MeshBasicMaterial({color:0x6be6ff,side:T.DoubleSide,fog:false}))
  hoop.rotation.x=-Math.PI/2;hoop.visible=false;scene.add(hoop)
  const hands={},records=[]
- let ready=false,bounds=[],hover=-1,menu=null,oldText='',snap=false,prev=null,prevBase=null,cool=0,menuGrace=0
+ let ready=false,bounds=[],hover=-1,menu=null,oldText='',snap=false,cool=0,menuGrace=0
+ // Stage 8: swing tracking is per hand now — the sword or pick can
+ // ride in either hand, so each hand keeps its own previous tip.
+ const prevs={0:null,1:null},prevBases={0:null,1:null}
+ const tipT={0:V(),1:V()},baseT={0:V(),1:V()}
  const ar=V(),ad=V(),head=V(),hd=V(),priorRig=V()
  const beam=new T.Mesh(new T.CylinderGeometry(.0018,.0018,1,6),new T.MeshBasicMaterial({color:0xffcd82,transparent:true,opacity:.52,depthTest:false,depthWrite:false,fog:false}))
  beam.visible=false;beam.renderOrder=40;scene.add(beam)
@@ -43,7 +47,7 @@ export function makeXR(renderer,rig,scene,cam,api){
   })
  }
  xr.addEventListener('sessionstart',()=>{
-   xr.setFoveation(.5);ready=false;prev=null;cool=.5;snap=false;oldText=''
+   xr.setFoveation(.5);ready=false;prevs[0]=prevs[1]=null;cool=.5;snap=false;oldText=''
    const session=xr.getSession()
    session.addEventListener('visibilitychange',()=>{if(session.visibilityState!=='visible'&&!menu)api.pause()})
  })
@@ -114,10 +118,10 @@ export function makeXR(renderer,rig,scene,cam,api){
  function moveHeadTo(x,z){
   cam.getWorldPosition(head)
   rig.position.x+=x-head.x;rig.position.z+=z-head.z
-  prev=null;cool=.27;rig.updateMatrixWorld()
+  prevs[0]=prevs[1]=null;cool=.27;rig.updateMatrixWorld()
  }
  function reset(){
-  ready=false;prev=null;cool=.55
+  ready=false;prevs[0]=prevs[1]=null;cool=.55
  }
  function step(dt,frame){
   if(!frame)return
@@ -138,7 +142,11 @@ export function makeXR(renderer,rig,scene,cam,api){
   const l=hands.left,r=hands.right,a=read(l),b=read(r)
   cool=Math.max(0,cool-dt);menuGrace-=dt
   beam.visible=false;hoop.visible=false;hud.visible=false;cursor.visible=false
-  if(b.edge[5]||a.edge[5]){if(menu)api.close();else api.pause();return}
+  // Stage 8: pause lives on the LEFT controller's menu (≡) button —
+  // the extra gamepad button past the standard six (index 6 on the
+  // left Touch pad), FORGEBOUND's pause control. B/Y no longer pause.
+  if(a.edge[6]){if(menu)api.close();else api.pause();return}
+  api.gripState?.('left',!!a.button[1]);api.gripState?.('right',!!b.button[1])
   point(r||l)
   if(menu){
    const p=ray.intersectObject(modal)[0]
@@ -152,7 +160,7 @@ export function makeXR(renderer,rig,scene,cam,api){
    if((b.edge[0]||a.edge[0])&&hover>=0&&!menu.items[hover].disabled&&menuGrace<=0){
     let item=menu.items[hover];pulse('right',.3,27);item.fn()
    }
-   prev=null;return
+   prevs[0]=prevs[1]=null;return
   }
   let dx=a.axes[2]||0,dz=a.axes[3]||0,turn=b.axes[2]||0
   if(Math.abs(turn)>.68&&!snap){
@@ -173,21 +181,27 @@ export function makeXR(renderer,rig,scene,cam,api){
     }
    }
   }
-  // Context controls (the merge plan's reconciliation): in the cave the
-  // grips and triggers keep their jobs — guard, interact, assisted
-  // strikes. In the smithy there is no combat, so the same buttons become
-  // hands: a grip press grabs, a grip release lets go, and the trigger
-  // clamps the tongs / presses the stone (FORGEBOUND's scheme).
+  // Context controls (the merge plan's reconciliation, Stage 8's
+  // round): in the smithy the grips and triggers are hands — a grip
+  // press grabs, a grip release lets go, and the trigger clamps the
+  // tongs / presses the stone (FORGEBOUND's scheme), with A/X still
+  // opening the shop. In the cave, fighting is PHYSICAL now: there
+  // is no assisted strike on the trigger and no grip-hold guard —
+  // hits land only from real swings (below), blocking is the drawn
+  // shield meeting the blow, and the grips work the loadout (draw
+  // and stow at the hips and shoulders, swing the pack round, pick
+  // up loose lumps where the hand actually is). The trigger in the
+  // cave only talks to the gate — menus are not fighting.
   const smithy=api.combat?!api.combat():false
   if(smithy){
    point(r||l)
    let target=api.pick(ar,ad)
    api.aim(target)
-   if(target){
+   if(target&&!api.packHeld?.()){
     const d=ar.distanceTo(V(target.x,target.y,target.z))
     cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6));cursor.position.copy(ar).addScaledVector(ad,d*.93)
    }
-   if(b.edge[4]||a.edge[4]){api.switchTool();prev=null;cool=.36;if(menu)return}
+   if(b.edge[4]||a.edge[4]){api.switchTool();prevs[0]=prevs[1]=null;cool=.36;if(menu)return}
    if(a.edge[1])api.grab?.('left')
    if(a.up[1])api.release?.('left')
    if(b.edge[1])api.grab?.('right')
@@ -201,35 +215,43 @@ export function makeXR(renderer,rig,scene,cam,api){
    if(b.edge[0]){if(talk)api.act(target);else api.trigger?.('right',true)}
    if(b.up[0])api.trigger?.('right',false)
   }else{
-  api.block(!!(a.button[1]||a.button[0]))
-  if(b.edge[4]||a.edge[4]){api.switchTool();prev=null;cool=.36;if(menu)return}
   point(r||l)
   let target=api.pick(ar,ad)
   api.aim(target)
-  if(target){
+  if(target&&!api.packHeld?.()){
    const d=ar.distanceTo(V(target.x,target.y,target.z))
-   cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6));cursor.position.copy(ar).addScaledVector(ad,d*.93);if(!api.combat())laser(cursor.position)
+   cursor.visible=true;cursor.scale.setScalar(clamp(d*.91,.67,6));cursor.position.copy(ar).addScaledVector(ad,d*.93);laser(cursor.position)
   }
-  if((b.edge[0]||b.edge[1]||(!r&&a.edge[0]))&&menuGrace<=0){
-    const near=b.edge[1]&&r?.grip.visible?api.near(r.grip.getWorldPosition(V())):null
-    api.act(near||target);prev=null;cool=.27;return
+  if((b.edge[0]||(!r&&a.edge[0]))&&menuGrace<=0&&target&&target.type==='gate'){
+   api.act(target);prevs[0]=prevs[1]=null;cool=.27;return
   }
+  if(a.edge[1])api.caveGrip?.('left')
+  if(a.up[1])api.caveRelease?.('left')
+  if(b.edge[1])api.caveGrip?.('right')
+  if(b.up[1])api.caveRelease?.('right')
   }
-  let weapon=api.weapon()
-  if(weapon&&r?.grip.visible){
-   let toolTip=weapon.localToWorld(api.tip()),base=weapon.getWorldPosition(V())
+  // Swings: every hand carrying a striking tool is swept against
+  // its target (Stage 8: either hand — the sword can ride left).
+  // main.js says which hands are armed (api.swingArms) and judges
+  // the contact (api.strike); this loop only measures speed.
+  const armed=api.swingArms?api.swingArms():[]
+  for(let h of [0,1]){
+   const s=armed.find(a=>a.h===h),rec=h?r:l
+   if(!s||!rec?.grip.visible){prevs[h]=null;continue}
+   const toolTip=s.grp.localToWorld(tipT[h].copy(s.tip)),base=s.grp.getWorldPosition(baseT[h])
+   const prev=prevs[h],prevBase=prevBases[h]
    if(prev&&cool<=0&&dt>0){
     let travel=rig.position.clone().sub(priorRig)
     prev.add(travel);prevBase.add(travel)
     let speed=toolTip.distanceTo(prev)/dt
-    if(speed>api.threshold()&&speed<24){
+    if(speed>s.thr&&speed<24){
      const line=new T.Line3(base,toolTip),sweep=new T.Line3(prev,toolTip),half=new T.Line3(prevBase.lerp(prev,.57),base.clone().lerp(toolTip,.57))
-     const d=api.strike(line,sweep,half,speed)
+     const d=api.strike(h,s.kind,line,sweep,half,speed)
      if(d)cool=.28
     }
    }
-   prev=toolTip;prevBase=base;priorRig.copy(rig.position)
-  }else prev=null
+   prevs[h]=toolTip.clone();prevBases[h]=base.clone();priorRig.copy(rig.position)
+  }
   let [stats,goal,hint]=api.hud(),text=stats+goal+hint
   if(text!==oldText){
    const ctx=hud.ctx;ctx.clearRect(0,0,856,166);ctx.fillStyle='#071114de';ctx.fillRect(0,0,856,166)

@@ -100,35 +100,6 @@ export function build(scene,g){
   top.mesh(w.bellowsTop)
   w.bellowsHandle=group(w.bellowsTop,0,.055,.76)
   w.stroke=0;w.wheelWork=false
-  // Stage 6: the physical backpack, on its stand in the south-west.
-  // A leather bag in the item-group idiom, with FORGEBOUND's panel
-  // on its front face: a canvas board (512×592, the donor's own
-  // size) painting the 3×3 slot grid of the current page, the coin
-  // counter at the top right and the page arrows along the bottom.
-  // Nine slot anchors sit exactly on the painted slots (the donor's
-  // hard-won lesson: anchors and painting from one set of numbers),
-  // and stored items ride recessed into them as 3D pictures, parked
-  // by main.js. The panel repaints only when its key changes.
-  w.packGroup=group(w.root,-2.9,.59,3.4);w.packGroup.rotation.y=.35
-  const pk=new Shape()
-  pk.box(0,.25,0,.46,.52,.2,0x593226,0,.03)
-  pk.box(0,.47,0,.48,.1,.2,0x77412f,0,.02)
-  for(let j of [-1,1]){pk.box(j*.15,.25,-.115,.07,.44,.02,0x77412f);pk.rock(j*.15,.44,-.12,.035,.035,.02,0xd59948)}
-  pk.mesh(w.packGroup)
-  w.packPanel=group(w.packGroup,0,.3,.12)
-  const pc=canvas(512,592),pctx=pc.getContext('2d'),ptex=canvasTex(pc)
-  const pgeo=new T.PlaneGeometry(.64,.74);pgeo.computeBoundingSphere()
-  const pmesh=new T.Mesh(pgeo,new T.MeshBasicMaterial({map:ptex,fog:false}))
-  w.packPanel.add(pmesh);w.packCtx=pctx;w.packTex=ptex;w.packKey=''
-  w.packAnchors=[];w.packMinis={}
-  for(let i=0;i<9;i++){
-   const a=group(w.packPanel,(i%3-1)*.17,.2025-Math.floor(i/3)*.17,.055)
-   w.packAnchors.push(a)
-  }
-  w.packArrowL=group(w.packPanel,-.2,-.315,.03)
-  w.packArrowR=group(w.packPanel,.2,-.315,.03)
-  w.packPage=0;w.packHover=-1
-  paintPack(w,g)
  }
  // Ambient dust, sparks and impacts share a small mesh pool.
  w.pool=[]
@@ -157,10 +128,42 @@ export function build(scene,g){
 // 120/256/392 × 134/270/406 on the 512×592 canvas, 800 px per
 // metre), so the slot a player sees is the slot the hover test
 // measures. Repaints only when page, hover, contents or gold move.
+// Stage 6: the physical backpack — Emberdelve's own pack, built
+// exactly as it was when it lived on its smithy stand: a leather
+// bag in the item-group idiom, with FORGEBOUND's panel on its front
+// face (a canvas board, 512×592, painting the 3×3 slot grid of the
+// current page, the coin counter at the top right and the page
+// arrows along the bottom; nine slot anchors sit exactly on the
+// painted slots). Stage 8 changes only its CARRIAGE: the pack is
+// built ONCE, outside the rooms, and main.js poses it — hanging on
+// its smithy hook, worn on the player's back, or held swung round
+// in front — in the smithy and down the mine alike.
+export function buildPack(scene){
+ const w={packMinis:{},packPage:0,packHover:-1,packKey:''}
+ w.packGroup=group(scene,-2.9,.59,3.4);w.packGroup.rotation.y=.35
+ const pk=new Shape()
+ pk.box(0,.25,0,.46,.52,.2,0x593226,0,.03)
+ pk.box(0,.47,0,.48,.1,.2,0x77412f,0,.02)
+ for(let j of [-1,1]){pk.box(j*.15,.25,-.115,.07,.44,.02,0x77412f);pk.rock(j*.15,.44,-.12,.035,.035,.02,0xd59948)}
+ pk.mesh(w.packGroup)
+ w.packPanel=group(w.packGroup,0,.3,.12)
+ const pc=canvas(512,592),pctx=pc.getContext('2d'),ptex=canvasTex(pc)
+ const pgeo=new T.PlaneGeometry(.64,.74);pgeo.computeBoundingSphere()
+ const pmesh=new T.Mesh(pgeo,new T.MeshBasicMaterial({map:ptex,fog:false}))
+ w.packPanel.add(pmesh);w.packCtx=pctx;w.packTex=ptex
+ w.packAnchors=[]
+ for(let i=0;i<9;i++){
+  const a=group(w.packPanel,(i%3-1)*.17,.2025-Math.floor(i/3)*.17,.055)
+  w.packAnchors.push(a)
+ }
+ w.packArrowL=group(w.packPanel,-.2,-.315,.03)
+ w.packArrowR=group(w.packPanel,.2,-.315,.03)
+ return w
+}
 export function paintPack(w,g){
  if(!w.packCtx)return
  const page=w.packPage||0,hover=w.packHover??-1
- const sig=g.p.pack.map(d=>d?d.k+(d.grade||'')+(d.rank??'')+(d.k==='piece'?g.p.stage:''):'.').join(',')
+ const sig=g.p.pack.map(d=>d?d.k+(d.grade||'')+(d.rank??'')+(d.n??'')+(d.k==='piece'?g.p.stage:''):'.').join(',')
  const key=page+'|'+hover+'|'+g.p.gold+'|'+sig
  if(w.packKey===key)return
  w.packKey=key
@@ -171,7 +174,7 @@ export function paintPack(w,g){
  c.fillText('BACKPACK',28,36)
  c.textAlign='right';c.fillStyle='#ffcd68';c.fillText('● '+g.p.gold,484,36)
  c.textAlign='center'
- const icon={hammer:'H',tongs:'T',piece:'P',blade:'B'},label={hammer:'Hammer',tongs:'Tongs',piece:'Workpiece'}
+ const icon={hammer:'H',tongs:'T',piece:'P',blade:'B',ore:'◆',coal:'C'},label={hammer:'Hammer',tongs:'Tongs',piece:'Workpiece'}
  for(let s=0;s<9;s++){
   const idx=page*9+s,cx=120+(s%3)*136,cy=134+Math.floor(s/3)*136,d=g.p.pack[idx]
   const lit=idx===hover
@@ -181,7 +184,7 @@ export function paintPack(w,g){
    c.fillStyle='#ffe7ad';c.font='bold 52px Jost, sans-serif'
    c.fillText(d.k==='blade'?d.grade[0]:icon[d.k],cx,cy-8)
    c.font='20px Jost, sans-serif';c.fillStyle='#d7c9a3'
-   c.fillText(d.k==='blade'?swordName(d):label[d.k],cx,cy+36)
+   c.fillText(d.k==='blade'?swordName(d):d.k==='ore'?(d.rare?'Azurite ×'+d.n:'Iron ×'+d.n):d.k==='coal'?'Coal ×'+d.n:label[d.k],cx,cy+36)
   }
  }
  c.fillStyle='#ffe7ad';c.font='bold 34px Jost, sans-serif'
@@ -221,11 +224,14 @@ export function refreshPiece(w,g){
  // Stage 4 adds the bin stocks: the ore and coal piles (and only they)
  // answer to iron/coal, so a take, a deposit, a banking or a shop purchase
  // repaints the piles the frame the count changes — and never otherwise.
- const key=g.p.stage+'/'+g.p.n+'/'+Math.round(g.p.grind)+'/'+Math.round(g.p.temp/12)+'/'+g.p.iron+'/'+g.p.coal
+ // Stage 8 adds the third bin: the azurite pile answers to crystal,
+ // the field the azurite bin's count has always been.
+ const key=g.p.stage+'/'+g.p.n+'/'+Math.round(g.p.grind)+'/'+Math.round(g.p.temp/12)+'/'+g.p.iron+'/'+g.p.coal+'/'+g.p.crystal
  if(g.floor||w.key===key||!w.piece)return
  w.key=key;w.stage=g.p.stage;w.count=g.p.n
  w.bin.visible=g.p.iron>0;w.bin.scale.setScalar(clamp(.63+g.p.iron*.093,.65,1))
  if(w.coalBin){w.coalBin.visible=g.p.coal>0;w.coalBin.scale.setScalar(clamp(.63+g.p.coal*.06,.65,1))}
+ if(w.azBin){w.azBin.visible=g.p.crystal>0;w.azBin.scale.setScalar(clamp(.63+g.p.crystal*.06,.65,1))}
  if(w.blade){dispose(w.blade);w.blade=null}
  // Stage 2: the piece is drawn around its own group origin — main.js
  // poses the group (forge mouth, anvil face, a hand, the tongs' tips,
@@ -300,6 +306,8 @@ export function animate(w,g,t,dt,eye,selected){
   // repaints only on the frame its stock actually changes.
   if(o.type==='chest')title='Ore bin · '+g.p.iron
   else if(o.type==='coal')title='Coal bin · '+g.p.coal
+  else if(o.type==='azurite')title='Azurite bin · '+g.p.crystal // Stage 8: the third bin wears its count like the other two
+  else if(o.type==='stand')title=g.p.gear.shield==='stand'?'Shield stand · shield home':'Shield stand'
   else if(o.type==='orders')title=g.p.order?'Orders · '+g.p.order.have+' / '+g.p.order.need+' delivered':'Order board' // Stage 6: the board wears the live order, like the bins wear their counts
   // Station bars in the same label idiom: cook % at the forge and sharpness %
   // at the stone, both with the 70–80 green band marked on the track.

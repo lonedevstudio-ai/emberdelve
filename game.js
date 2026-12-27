@@ -84,7 +84,22 @@ export function fresh(){
   // (p.pos[key] = {p:[x,y,z], q:[x,y,z,w]} — only the pairings the
   // player has taught; the rest read POS_DEF below). posV bumps on
   // every teach/reset so main.js can cache the converted transforms.
-  pack:Array(27).fill(null),order:null,ordersDone:0,stockBlades:[],forOrder:false,pos:{},posV:0}
+  pack:Array(27).fill(null),order:null,ordersDone:0,stockBlades:[],forOrder:false,pos:{},posV:0,
+  // Stage 8: the carried loadout. gear.sword / gear.shield say where
+  // each weapon lives — 'hand0'/'hand1' (drawn), 'hip0'/'hip1'
+  // (stowed on a hip; the hips are interchangeable, either item on
+  // either side), the shield's 'stand' (its smithy stand) and, for
+  // the sword only, 'none': a new game has NO sword until the first
+  // blade is forged (grade '' already meant that; the loadout now
+  // agrees). gearHome remembers the hip each weapon returns to when
+  // a draw stows what the drawing hand held. pickLoc is the pick's
+  // place — 'shoulder0'/'shoulder1' (riding a shoulder slot) or a
+  // hand. packLoc/packBy are the backpack's carriage: 'hook'
+  // (hanging in the smithy), 'back' (worn) or 'held' (swung round
+  // in hand packBy). Nothing here is ever auto-moved by the gate:
+  // descending and returning change none of it (Stage 8's rule).
+  gear:{sword:'none',shield:'stand'},gearHome:{sword:'hip1',shield:'hip0'},
+  pickLoc:'shoulder1',packLoc:'hook',packBy:-1}
 }
 // Stage 6 teach-the-game positions: the smithy pairings Emberdelve's
 // physical layer actually has. A saved value is the item's transform
@@ -266,8 +281,10 @@ export class Game{
   }
   start(seed=Math.floor(Math.random()*1e8)){
     if(this.p.stage||this.run)return false
-    // Tools go back to their spots when you descend: hands are a smithy
-    // idea, and the cave keeps its own sword-and-shield hands.
+    // Smithy tools go back to their spots when you descend: p.hands
+    // is a smithy idea. The Stage 8 loadout (gear, pickLoc, the
+    // pack's carriage) is NOT touched — you drop into the cave with
+    // exactly what you are holding and wearing, by the user's rule.
     this.p.hands=['',''];this.p.clamp=false;this.validateItems('start')
     this.run={seed,gold:0,iron:0,crystal:0,coal:0,kills:0,mods:[]};this.p.runs++
     this.hp=this.maxHP;this.enter(1);return true
@@ -291,8 +308,9 @@ export class Game{
     const loot={...this.run,lost,win,depth:this.floor}
     // Stage 4: banking at the gate is the bins' refill — what the pack
     // carried home becomes bin stock (iron to the ore bin, coal to the
-    // coal bin; azurite and gold to their piles, as ever). A fall loses
-    // the unbanked pack and the bins keep only what they already held.
+    // coal bin, azurite to its bin — a real bin since Stage 8; gold to
+    // the purse, as ever). A fall loses the unbanked pack and the bins
+    // keep only what they already held.
     if(!lost)for(let k of ['gold','iron','crystal','coal'])this.p[k]+=(loot[k]||0)
     this.p.kills+=this.run.kills
     this.floor=0;this.run=null;this.hp=this.maxHP;this.foes=[];this.seams=[]
@@ -318,6 +336,12 @@ export class Game{
     // Coal rides with the iron: every broken iron vein shakes loose fuel for
     // the forge (banked at the gate like the rest of the pack).
     if(!o.rare)this.run.coal=(this.run.coal||0)+2
+    // Stage 8: the counters above stay the economy of record, and the
+    // broken seam's yield is ALSO a physical thing now — main.js reads
+    // lastLoot on the break and drops lumps the player picks up and
+    // stores into the worn pack by hand (packStoreLoot). Gold has no
+    // lump: coins go to the pack's coin counter, as FORGEBOUND's does.
+    this.lastLoot={kind:o.rare?'azurite':'iron',n,coal:o.rare?0:2}
     return '+'+n+(o.rare?' azurite':' iron')+'    +'+coins+' gold'+(o.rare?'':'    +2 coal')
   }
   hit(f,bonus=0){
@@ -411,8 +435,12 @@ export class Game{
     // keeps them honest — stock is whole pieces, never negative, and a
     // bin holds at most 999 (FORGEBOUND clamps its bins the same way).
     // Gold is money, not bin stock: repaired here, but never capped.
+    // Stage 8: azurite joins the bins — p.crystal IS the azurite bin's
+    // count (the smithy now shows it as a bin like the other two), so
+    // it takes the same 999 cap; existing saves carry their count over
+    // unchanged, because it was always this field.
     for(let k of ['iron','crystal','gold','coal']){
-      const v=p[k],cap=k==='iron'||k==='coal'?999:Infinity
+      const v=p[k],cap=k==='gold'?Infinity:999
       if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>cap||v!==Math.floor(v)){p[k]=typeof v==='number'&&Number.isFinite(v)?Math.max(0,Math.min(cap,Math.floor(v))):0;fix()}
     }
     // Stage 5: the ladders are item state too — each family sits on a
@@ -599,13 +627,35 @@ export class Game{
     // 'piece' descriptor only means anything while loc says 'pack'.
     if(!Array.isArray(p.pack)){p.pack=Array(27).fill(null);fix()}
     if(p.pack.length!==27){p.pack=p.pack.slice(0,27);while(p.pack.length<27)p.pack.push(null);fix()}
-    const seen={}
+    const seen={},lootAt={iron:-1,azurite:-1,coal:-1}
     for(let i=0;i<27;i++){
       const d=p.pack[i]
       if(d===null||d===undefined){p.pack[i]=null;continue}
-      let ok=d&&typeof d==='object'&&['hammer','tongs','piece','blade'].includes(d.k)
+      let ok=d&&typeof d==='object'&&['hammer','tongs','piece','blade','ore','coal'].includes(d.k)
       if(ok&&d.k==='blade')ok=['Rough','Fine','Masterwork'].includes(d.grade)&&Number.isInteger(d.rank)&&d.rank>=0&&d.rank<=6&&d.gradeDmg===(d.grade==='Masterwork'?4:d.grade==='Rough'?-2:0)
-      if(ok&&d.k!=='blade'){
+      if(ok&&(d.k==='ore'||d.k==='coal')){
+        // Stage 8: cave loot stored in the worn pack by hand. A loot
+        // descriptor is the physical form of run counters already
+        // mined (mine() credits the counters; storing is how the
+        // pieces get into the pack), so it only means anything while
+        // a run lives — and there is at most one stack per kind.
+        // Duplicates merge into the first stack below — clamped
+        // to the 999 cap AS they merge, so the state this pass
+        // leaves is one the next pass accepts unchanged: two 600s
+        // merge to a valid 999, never to a 1200 the next sweep
+        // would void (validation is a fixed point). The merged
+        // stack is then clamped to what the run actually holds, so
+        // the pack can never show more than was mined. With no run
+        // (at home, or a save loaded mid-run — a run never survives
+        // a reload) the haul is gone, exactly as a fall loses it.
+        ok=Number.isInteger(d.n)&&d.n>=1&&d.n<=999&&(d.k==='coal'||typeof d.rare==='boolean')&&!!this.run
+        if(ok){
+          const key=d.k==='coal'?'coal':d.rare?'azurite':'iron'
+          if(lootAt[key]>=0){const t=p.pack[lootAt[key]];t.n=Math.min(999,t.n+d.n);p.pack[i]=null;fix()}
+          else lootAt[key]=i
+        }
+      }
+      if(ok&&d.k!=='blade'&&d.k!=='ore'&&d.k!=='coal'){
         if(seen[d.k])ok=false // one hammer, one tongs, one workpiece — a second descriptor is a ghost
         else if(d.k==='hammer'&&p.hands.includes('hammer'))ok=false
         else if(d.k==='tongs'&&p.hands.includes('tongs'))ok=false
@@ -613,6 +663,16 @@ export class Game{
         else seen[d.k]=true
       }
       if(!ok){p.pack[i]=null;fix()}
+    }
+    // Stage 8: the loot stacks answer to the run counters, the
+    // economy of record — a stack bigger than the run's tally is
+    // cut back to it, and a stack for a tally of zero is void.
+    if(this.run)for(let key of ['iron','azurite','coal']){
+      const i=lootAt[key];if(i<0)continue
+      const tally=key==='iron'?this.run.iron:key==='azurite'?this.run.crystal:this.run.coal||0,d=p.pack[i]
+      if(!d)continue
+      if(tally<=0){p.pack[i]=null;fix()}
+      else if(d.n>tally){d.n=tally;fix()}
     }
     if(p.loc==='pack'&&!seen.piece){p.loc='floor';p.clamp=false;p.by=-1;if(p.hands[0]==='piece')p.hands[0]='';if(p.hands[1]==='piece')p.hands[1]='';fix()} // packed with no descriptor: the piece is set back down, in this same pass
     if(p.loc==='pack'&&(p.clamp||p.by!==-1)){p.clamp=false;p.by=-1;fix()}
@@ -622,6 +682,50 @@ export class Game{
     // a stage-2 piece now resting on the floor is re-seated in the
     // forge, exactly as the earlier rule seats any other stage-2 piece.
     if(p.stage===2&&p.loc!=='forge'&&p.loc!=='pack'){p.loc='forge';fix()}
+    // Stage 8: the carried loadout — sword, shield, pick and the
+    // pack's carriage — is item state like everything else, swept
+    // here in the same pass. The rules: the sword exists exactly
+    // when a blade is worn (grade '' ⇔ 'none'); the shield always
+    // exists somewhere (a hand, a hip, or its stand); no hand and
+    // no hip ever holds two things across ALL the systems (smithy
+    // hands, loadout hands, the pick); the pick is on a shoulder
+    // or in a hand; the pack is on its hook, on the back, or in a
+    // real hand. Repairs send a displaced weapon to its home hip
+    // (the shield's last resort is its stand) and the pick to its
+    // right shoulder — deterministic, and a no-op on any state the
+    // verbs below can produce.
+    {
+      if(!p.gear||typeof p.gear!=='object'||Array.isArray(p.gear)){p.gear={sword:p.grade?'hip1':'none',shield:'stand'};fix()}
+      if(!p.gearHome||typeof p.gearHome!=='object'||Array.isArray(p.gearHome)){p.gearHome={sword:'hip1',shield:'hip0'};fix()}
+      for(let k of ['sword','shield'])if(!['hip0','hip1'].includes(p.gearHome[k])){p.gearHome[k]=k==='sword'?'hip1':'hip0';fix()}
+      if(!['none','hip0','hip1','hand0','hand1'].includes(p.gear.sword)){p.gear.sword=p.grade?'hip1':'none';fix()}
+      if(!['stand','hip0','hip1','hand0','hand1'].includes(p.gear.shield)){p.gear.shield='stand';fix()}
+      if(p.grade===''&&p.gear.sword!=='none'){p.gear.sword='none';fix()} // no blade forged yet: no sword anywhere
+      if(p.grade!==''&&p.gear.sword==='none'){p.gear.sword='hip1';fix()} // a worn blade is always carried somewhere
+      if(!['shoulder0','shoulder1','hand0','hand1'].includes(p.pickLoc)){p.pickLoc='shoulder1';fix()}
+      const claims={}
+      const claim=(slot,item)=>{if(!claims[slot]){claims[slot]=item;return true}return false}
+      const freeHip=()=>claims['hip0']?'hip1':claims['hip1']?'hip0':p.gearHome.sword
+      // Smithy hands claim first: a loadout item sharing a hand with
+      // a smithy item is the corruption — the smithy work is live.
+      for(let h=0;h<2;h++)if(p.hands[h])claims['hand'+h]='smithy'
+      // The sword keeps its claim if it can; then the shield; then
+      // the pick — each loser goes home in that order.
+      if(p.gear.sword!=='none'&&!claim(p.gear.sword,'sword')){
+        const home=claims[p.gearHome.sword]?freeHip():p.gearHome.sword
+        p.gear.sword=home;claims[home]='sword';fix()
+      }
+      if(!claim(p.gear.shield,'shield')){
+        const hip=claims[p.gearHome.shield]?(claims['hip0']?'hip1':'hip0'):p.gearHome.shield
+        if(!claims[hip]&&p.gear.shield!==hip){p.gear.shield=hip;claims[hip]='shield';fix()}
+        else if(claims[p.gear.shield]&&p.gear.shield.startsWith('hip')){p.gear.shield='stand';fix()}
+        else if(p.gear.shield.startsWith('hand')){p.gear.shield='stand';fix()}
+      }
+      if(p.pickLoc.startsWith('hand')&&claims[p.pickLoc]){p.pickLoc='shoulder1';fix()}
+      if(!['hook','back','held'].includes(p.packLoc)){p.packLoc='hook';fix()}
+      if(p.packLoc==='held'&&(p.packBy!==0&&p.packBy!==1)){p.packLoc='back';p.packBy=-1;fix()}
+      if(p.packLoc!=='held'&&p.packBy!==-1){p.packBy=-1;fix()}
+    }
     if(fixed)this.changed()
     return fixed
   }
@@ -646,7 +750,7 @@ export class Game{
     if(this.floor||p.stage||p.hands[hand])return false
     if(!this.stock){
       if(p.iron<this.cost)this.msg=p.iron?'The ore bin holds only '+p.iron+' iron — a blade needs '+this.cost+'. Mine more and bank it at the gate':'The ore bin is EMPTY — mine iron in the caves and bank it at the gate to refill it'
-      else this.msg='This rank needs '+this.needGem+' azurite from the pile — the blue veins in the deep hold it'
+      else this.msg='This rank needs '+this.needGem+' azurite from its bin — the blue veins in the deep hold it'
       return false
     }
     p.iron-=this.cost;p.crystal-=this.needGem;this.resetWork()
@@ -656,7 +760,7 @@ export class Game{
   returnIron(hand){
     // The deposit: a billet that has been taken but not yet loaded can
     // be put back in the ore bin, and its recipe returns to stock —
-    // iron to the bin, azurite to the pile. Once it has been in the
+    // iron to the ore bin, azurite to its bin. Once it has been in the
     // forge the load has burned its coal and the smelt has begun;
     // there is nothing to put back. (Coal has no carried form in
     // Emberdelve — the forge load draws it from the coal bin directly,
@@ -857,6 +961,12 @@ export class Game{
       this.msg=grade+' '+this.blade+' forged for the order board — deliver it at the board by the gate'
     }else{
       p.grade=grade;p.gradeDmg=gradeDmg
+      // Stage 8: the new blade becomes the carried sword. Where an
+      // old sword rode (a hand or a hip) the new one takes its
+      // place; the FIRST blade a smith ever forges — when no sword
+      // existed at all — comes to rest on a hip (right preferred,
+      // the other if the shield is sitting there).
+      if(p.gear.sword==='none')p.gear.sword=p.gear.shield==='hip1'?'hip0':'hip1'
       this.finished=true
       if(p.rank<6)p.rank++
       else p.gold+=90
@@ -964,6 +1074,152 @@ export class Game{
     this.msg=p.grind>GREEN[1]?'Over-ground at '+Math.round(p.grind)+'% — the edge is wasting thin. Press the trigger at the stone to take the blade as it is, or keep it on the wheel and risk the break':'Sharpening… '+Math.round(p.grind)+'% — stop in the green (70–80%)'
     this.changed();return true
   }
+  // ---- Stage 8: the carried loadout --------------------------------------
+  // Sword and shield ride the two interchangeable hips or a hand;
+  // the shield's third home is its smithy stand. The pick rides a
+  // shoulder slot or a hand. The backpack hangs on its smithy hook,
+  // rides the back, or is held swung round in front. Every verb is
+  // a state change and ends in validateItems, like every other.
+  // Drawing into a busy hand stows what the hand holds first — the
+  // held weapon goes to its home hip (the other hip if the home
+  // hip is where the drawn item sits), the held pick goes back to
+  // the shoulder it was drawn from — so a hand never holds two
+  // things and nothing is ever duplicated or stranded.
+  gearHand(hand){const p=this.p;return p.gear.sword==='hand'+hand?'sword':p.gear.shield==='hand'+hand?'shield':p.pickLoc==='hand'+hand?'pick':''}
+  loadoutFree(hand){return !this.p.hands[hand]&&!this.gearHand(hand)}
+  stowHeldHome(hand){
+    const p=this.p,held=this.gearHand(hand)
+    if(held==='pick'){p.pickLoc='shoulder'+(this.pickFrom??1);return true}
+    if(held==='sword'||held==='shield'){
+      let home=p.gearHome[held]
+      const other=p.gear[held==='sword'?'shield':'sword']
+      if(other===home)home=home==='hip0'?'hip1':'hip0' // the drawn item is sitting on the home hip: take the other one
+      p.gear[held]=home;p.gearHome[held]=home;return true
+    }
+    return false
+  }
+  drawGear(hand,kind){
+    const p=this.p
+    if(!this.okHand(hand)||(kind!=='sword'&&kind!=='shield'))return false
+    this.validateItems('draw') // entry sweep, as in takeIron
+    if(kind==='sword'&&(p.grade===''||p.gear.sword==='none'))return false // no blade forged yet: there is no sword to draw
+    const loc=p.gear[kind]
+    if(loc==='hand'+hand||loc==='hand'+(1-hand))return false // already in a hand — this one, or the other
+    if(p.hands[hand])return false // a smithy item has this hand: set it down first
+    if(this.gearHand(hand))this.stowHeldHome(hand)
+    p.gear[kind]='hand'+hand
+    this.changed();this.validateItems('draw');return true
+  }
+  stowGear(hand,kind,slot){
+    const p=this.p
+    if(!this.okHand(hand)||(kind!=='sword'&&kind!=='shield'))return false
+    this.validateItems('stow') // entry sweep, as in takeIron
+    if(p.gear[kind]!=='hand'+hand)return false
+    if(slot!=='hip0'&&slot!=='hip1'&&!(kind==='shield'&&slot==='stand'))return false
+    if(slot.startsWith('hip')){
+      const other=kind==='sword'?'shield':'sword'
+      if(p.gear[other]===slot)return false // that hip is taken
+    }
+    p.gear[kind]=slot
+    if(slot.startsWith('hip'))p.gearHome[kind]=slot
+    this.changed();this.validateItems('stow');return true
+  }
+  drawPick(hand){
+    const p=this.p
+    if(!this.okHand(hand))return false
+    this.validateItems('draw-pick') // entry sweep, as in takeIron
+    if(!p.pickLoc.startsWith('shoulder'))return false // already in a hand
+    if(p.hands[hand])return false
+    if(this.gearHand(hand))this.stowHeldHome(hand)
+    this.pickFrom=+p.pickLoc.slice(-1)
+    p.pickLoc='hand'+hand
+    this.changed();this.validateItems('draw-pick');return true
+  }
+  stowPick(hand,side){
+    const p=this.p
+    if(!this.okHand(hand)||(side!==0&&side!==1))return false
+    this.validateItems('stow-pick') // entry sweep, as in takeIron
+    if(p.pickLoc!=='hand'+hand)return false
+    p.pickLoc='shoulder'+side
+    this.changed();this.validateItems('stow-pick');return true
+  }
+  // FORGEBOUND's shoulder allocation: a tool stowed on a shoulder
+  // takes that side — the pack can then only be worked from the
+  // opposite shoulder. No tool stowed (it is in a hand, or there is
+  // none) and either shoulder can work the pack.
+  packSideOk(side){return this.p.pickLoc!=='shoulder'+side}
+  takePack(hand){
+    const p=this.p
+    if(!this.okHand(hand)||this.floor)return false
+    this.validateItems('pack-take') // entry sweep, as in takeIron
+    if(p.packLoc!=='hook'||!this.loadoutFree(hand))return false
+    p.packLoc='held';p.packBy=hand
+    this.changed();this.validateItems('pack-take');return true
+  }
+  swingPack(hand){
+    const p=this.p
+    if(!this.okHand(hand))return false
+    this.validateItems('pack-swing') // entry sweep, as in takeIron
+    if(p.packLoc!=='back'||!this.packSideOk(hand)||!this.loadoutFree(hand))return false
+    p.packLoc='held';p.packBy=hand
+    this.changed();this.validateItems('pack-swing');return true
+  }
+  wearPack(){
+    const p=this.p
+    this.validateItems('pack-wear') // entry sweep, as in takeIron
+    if(p.packLoc!=='held')return false
+    p.packLoc='back';p.packBy=-1
+    this.changed();this.validateItems('pack-wear');return true
+  }
+  hangPack(){
+    const p=this.p
+    if(this.floor)return false
+    this.validateItems('pack-hang') // entry sweep, as in takeIron
+    if(p.packLoc!=='held')return false
+    p.packLoc='hook';p.packBy=-1
+    this.changed();this.validateItems('pack-hang');return true
+  }
+  lootStored(kind){
+    let n=0
+    for(let d of this.p.pack){
+      if(!d)continue
+      if(kind==='coal'&&d.k==='coal')n+=d.n
+      else if(kind!=='coal'&&d.k==='ore'&&(d.rare?'azurite':'iron')===kind)n+=d.n
+    }
+    return n
+  }
+  packStoreLoot(slot,kind,n){
+    // A mined lump, carried in a hand, goes into the worn pack. The
+    // run counters were credited when the seam broke (they are the
+    // economy of record); this moves the pieces' physical form into
+    // a slot, and the shared check keeps the stored stacks at or
+    // below what the run actually holds.
+    const p=this.p
+    if(!this.run||!['iron','azurite','coal'].includes(kind)||!Number.isInteger(n)||n<1||n>999)return false
+    this.validateItems('pack-loot') // entry sweep, as in takeIron
+    if(p.packLoc==='hook')return false // the pack is not with you: on its hook at home it is left behind, and no store reaches back up the mine for it — the same answer takePack gives the hook
+    const tally=kind==='iron'?this.run.iron:kind==='azurite'?this.run.crystal:this.run.coal||0
+    if(this.lootStored(kind)+n>tally)return false // never store more than was mined
+    const at=p.pack.findIndex(d=>d&&(kind==='coal'?d.k==='coal':d.k==='ore'&&(d.rare?'azurite':'iron')===kind))
+    if(at>=0){
+      if(p.pack[at].n+n>999)return false // one stack per kind, capped at 999 like the bins: a merge past the cap would not survive the sweep below, so the lump stays in hand instead
+      p.pack[at].n+=n;this.changed();this.validateItems('pack-loot');return true
+    }
+    if(!Number.isInteger(slot)||slot<0||slot>26||p.pack[slot])return false
+    p.pack[slot]=kind==='coal'?{k:'coal',n}:{k:'ore',rare:kind==='azurite',n}
+    this.changed();this.validateItems('pack-loot');return true
+  }
+  packRetrieveLoot(slot){
+    const p=this.p
+    if(!this.run||!Number.isInteger(slot)||slot<0||slot>26)return null
+    this.validateItems('pack-loot-out') // entry sweep, as in takeIron
+    if(p.packLoc==='hook')return null // left behind on its hook: nothing comes out of a pack that is not with you
+    const d=p.pack[slot]
+    if(!d||(d.k!=='ore'&&d.k!=='coal'))return null
+    const out={kind:d.k==='coal'?'coal':d.rare?'azurite':'iron',n:d.n}
+    p.pack[slot]=null
+    this.changed();this.validateItems('pack-loot-out');return out
+  }
   // ---- Stage 6: teach-the-game item positions ---------------------------
   // FORGEBOUND's Set Item Positions, for the four pairings Emberdelve's
   // physical layer has. The player arms a pairing in the pause menu,
@@ -997,10 +1253,13 @@ export class Game{
   // can be stored is what the smithy hands can hold: the hammer, the
   // tongs, the workpiece itself (stored whole — its stage, heat and
   // cook ride in the profile's own fields and freeze while stored),
-  // and ready blades forged for the order board. The cave's run pack
-  // is a different thing and stays counters: this pack never goes
-  // down the mine, so a fall can never lose what is in it. Every
-  // store and retrieve ends in validateItems, like every state change.
+  // and ready blades forged for the order board. Stage 8: this same
+  // pack is also the cave's run pack — worn down the mine on the
+  // player's back (hook / back / held, above), with mined loot
+  // stored into it by hand as descriptors over the run counters.
+  // A fall loses the run's loot stacks, never the smithy contents
+  // stored here. Every store and retrieve ends in validateItems,
+  // like every state change.
   packFree(){return this.p.pack.indexOf(null)}
   packSlotOf(kind){return this.p.pack.findIndex(d=>d&&d.k===kind)}
   packStore(hand,slot){
@@ -1033,6 +1292,7 @@ export class Game{
     this.validateItems('pack-retrieve') // entry sweep, as in takeIron: the descriptor is read out of the pack below, and the slot cleared further down
     const d=p.pack[slot]
     if(!d||d.k==='blade')return false // blades come out through packRetrieveBlade — they are stock, not hand items
+    if(d.k==='ore'||d.k==='coal')return false // Stage 8: cave loot comes out through packRetrieveLoot — it is not the workpiece
     if(d.k==='hammer'||d.k==='tongs'){
       if(p.hands[hand])return false
       p.pack[slot]=null;p.hands[hand]=d.k

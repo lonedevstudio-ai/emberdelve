@@ -198,7 +198,11 @@ export function cavern(w,s,game){
  for(let f of game.foes)f.model=goblin(w.root,f)
 }
 export const smith=[
- ['chest','Ore bin',-3.65,.85,-.25],['coal','Coal bin',-3.65,.85,1.3],['forge','Forge',-2.28,1.14,-2.67],
+ ['chest','Ore bin',-3.65,.85,-.25],['coal','Coal bin',-3.65,.85,1.3],
+ // Stage 8: the azurite bin, third of the west-wall bins, and the
+ // shield stand on the west wall — both before the gate, which
+ // main.js's focus logic requires to stay the last target.
+ ['azurite','Azurite bin',-3.65,.85,2.85],['stand','Shield stand',-4.55,1.05,-1.2],['forge','Forge',-2.28,1.14,-2.67],
  ['bellows','Bellows',-1.15,1.2,-2.5],
  ['anvil','Anvil',-.28,1,-1.38],['water','Water trough',1.67,.82,-1.33],
  ['stone','Whetstone',3.35,1,-.27],['shop','Smith’s shop',3.84,1.3,2.28],
@@ -261,7 +265,7 @@ export function smithy(w,s,game){
  s.box(-.28,1.016,-1.38,.736,.021,.317,0xd5d3c9)
  s.rod(V(-.614,.954,-1.38),V(-1.015,1,-1.38),.123,.006,steel)
  s.rock(-.29,.927,-1.207,.056,.066,.016,brass)
- for(let [a,b,u,col] of [[-3.65,-.25,.94,bark],[-3.65,1.3,.94,bark],[1.67,-1.33,.815,wood]]){
+ for(let [a,b,u,col] of [[-3.65,-.25,.94,bark],[-3.65,1.3,.94,bark],[-3.65,2.85,.94,bark],[1.67,-1.33,.815,wood]]){
   s.box(a,.343,b,1.1,.57,.696,col,0,.048)
   for(let i of [-1,1]){
    s.box(a,u*.5,b+.36*i,1.21,u,.075,wood)
@@ -281,6 +285,26 @@ export function smithy(w,s,game){
  const coalLumps=new Shape()
  for(let i=0;i<20;i++)coalLumps.rock(r()*.85-.41,.06+r()*.12,r()*.54-.27,.121,.133,.119,i%5?0x23242c:0x3a3f4a,r()*pi)
  coalLumps.mesh(w.coalBin)
+ // Stage 8: the azurite bin — the ore bin's blue twin, third down
+ // the west wall. Its pile is azurite crystal in the cave seams'
+ // own colours, and world.js's refreshPiece shows, hides and
+ // scales it with the crystal stock exactly as the other piles
+ // answer to theirs. Banked azurite fills it at the gate; starting
+ // a blade draws the recipe's azurite from it (takeIron always
+ // did — the stock was this field all along).
+ w.azBin=group(w.root,-3.65,.85,2.85)
+ const azLumps=new Shape()
+ for(let i=0;i<16;i++)azLumps.rock(r()*.85-.41,.06+r()*.12,r()*.54-.27,.1,.14,.1,i%3?0x27dffb:0x478fe3,r()*pi,i%3===0)
+ azLumps.mesh(w.azBin)
+ // Stage 8: the shield stand — a post and crossbar on the west
+ // wall, the shield's home when it is not carried. main.js poses
+ // the shield itself on it; this is the furniture, baked like
+ // everything else.
+ s.cyl(-4.55,.62,-1.2,.07,1.24,bark,8,.09)
+ s.box(-4.55,1.24,-1.2,.3,.07,.07,wood)
+ s.box(-4.55,.07,-1.2,.44,.14,.44,bark,0,.03)
+ s.cyl(-4.5,1.05,-1.2,.028,.3,iron,7)
+ s.rock(-4.44,1.05,-1.2,.03,.04,.03,brass)
  s.box(1.67,.736,-1.33,1.044,.027,.656,0x308da4,0,0,true)
  for(let i=0;i<17;i++)s.box(1.67+r()*.82-.41,.754,-1.33+r()*.56-.28,.038+r()*.132,.003,.009,0x8ddcd9,0,0,true)
  glow(w.root,1.67,.81,-1.33,1.35,0x1dcfff,.32)
@@ -318,6 +342,12 @@ export function smithy(w,s,game){
  for(let i=0;i<3;i++)s.box(-1.6,1.94-i*.24,-5.71,1.14,.028,.012,0x8a2f1b,0,0)
  s.box(-2.9,.26,3.4,.72,.52,.6,bark,0,.04)
  s.box(-2.9,.55,3.4,.8,.07,.68,wood,0,.02)
+ // Stage 8: the pack's hang point — an iron hook on a post rising
+ // from the stand crate. The pack hangs here when it is not worn;
+ // the player lifts it off and hangs it back by hand.
+ s.cyl(-2.9,1.05,3.52,.05,1.0,bark,8,.06)
+ s.rod(V(-2.9,1.52,3.52),V(-2.9,1.44,3.28),.026,.02,iron,7)
+ s.rock(-2.9,1.42,3.26,.032,.04,.032,brass)
  s.box(3.51,1.88,-5.28,2.72,.157,.125,wood)
  s.box(3.51,1.22,-5.28,2.72,.157,.125,wood)
  for(let i=0;i<5;i++){
