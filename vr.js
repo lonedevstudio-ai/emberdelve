@@ -1,5 +1,5 @@
 import * as T from './three.module.min.js'
-import {V,canvas,canvasTex,group,clamp} from './draw.js'
+import {V,canvas,canvasTex,clamp} from './draw.js'
 function panel(w,h,width,parent){
  let c=canvas(w,h),t=canvasTex(c)
  let m=new T.Mesh(new T.PlaneGeometry(width,width*h/w),new T.MeshBasicMaterial({map:t,transparent:true,depthTest:false,depthWrite:false,fog:false,side:T.DoubleSide}))
@@ -26,7 +26,8 @@ export function makeXR(renderer,rig,scene,cam,api){
  // ride in either hand, so each hand keeps its own previous tip.
  const prevs={0:null,1:null},prevBases={0:null,1:null}
  const tipT={0:V(),1:V()},baseT={0:V(),1:V()}
- const ar=V(),ad=V(),head=V(),hd=V(),priorRig=V()
+ const ar=V(),ad=V(),head=V(),hd=V(),priorRig=[V(),V()],travel=V()
+ const priorKind=['',''],previousTips=[V(),V()],previousBases=[V(),V()]
  const beam=new T.Mesh(new T.CylinderGeometry(.0018,.0018,1,6),new T.MeshBasicMaterial({color:0xffcd82,transparent:true,opacity:.52,depthTest:false,depthWrite:false,fog:false}))
  beam.visible=false;beam.renderOrder=40;scene.add(beam)
  function laser(end){
@@ -49,7 +50,7 @@ export function makeXR(renderer,rig,scene,cam,api){
   })
  }
  xr.addEventListener('sessionstart',()=>{
-   xr.setFoveation(.5);reset();prevs[0]=prevs[1]=null;cool=.5;snap=false
+   xr.setFoveation(.5);reset();snap=false
    const session=xr.getSession()
    const space=xr.getReferenceSpace()
    const reanchor=()=>{if(menu)offCentre=1}
@@ -92,21 +93,21 @@ export function makeXR(renderer,rig,scene,cam,api){
    // Long guide pages must leave space for real, hittable buttons.
    let font=32
    do{
-   lines=[]
-   ctx.font=font+'px Jost'
-   for(let row of menu.text.split('\n')){
-    let buff=''
-    for(let word of row.split(' ')){
-     if(ctx.measureText(buff+word).width>915){lines.push(buff);buff=''}
-     buff+=word+' '
+    lines=[]
+    ctx.font=font+'px Jost'
+    for(let row of menu.text.split('\n')){
+     let buff=''
+     for(let word of row.split(' ')){
+      if(ctx.measureText(buff+word).width>915){lines.push(buff);buff=''}
+      buff+=word+' '
+     }
+     lines.push(buff)
     }
-    lines.push(buff)
-   }
-   if(lines.length*(font+6)<=750-Math.min(234,menu.items.length*78)||font<=14)break
-   font-=2
+    if(lines.length*(font+6)<=(menu.items.length>=9?200:750-Math.min(234,menu.items.length*78))||font<=14)break
+    font-=2
    }while(true)
    lines.forEach((l,i)=>line(ctx,l,512,207+i*(font+6),font,'#f0e5d0','Jost',910))
-   let items=menu.items,top=211+lines.length*(font+6),hh=Math.min(136,(961-top)/items.length)
+   let items=menu.items,top=items.length>=9?411:211+lines.length*(font+6),hh=Math.min(136,(961-top)/items.length)
    bounds=[]
    items.forEach((item,i)=>{
     let y=top+i*hh
@@ -151,7 +152,7 @@ export function makeXR(renderer,rig,scene,cam,api){
   if(!frame)return false
   // Read the current centre pose without applying any camera shake or artificial tilt.
   const pose=frame.getViewerPose(xr.getReferenceSpace())
-  if(!pose){settle=0;return false}
+  if(!pose){settle=0;prevs[0]=prevs[1]=null;return false}
   const pt=pose.transform.position,rt=pose.transform.orientation
   cam.position.set(pt.x,pt.y,pt.z);cam.quaternion.set(rt.x,rt.y,rt.z,rt.w)
   if(!ready){
@@ -211,7 +212,7 @@ export function makeXR(renderer,rig,scene,cam,api){
    }
    if(hover!==h){hover=h;paint()}
    if((b.edge[0]||a.edge[0])&&hover>=0&&!menu.items[hover].disabled&&menuGrace<=0){
-    let item=menu.items[hover];pulse('right',.3,27);item.fn()
+    let item=menu.items[hover];pulse(b.edge[0]?'right':'left',.3,27);item.fn()
    }
    prevs[0]=prevs[1]=null;return
   }
@@ -298,8 +299,8 @@ export function makeXR(renderer,rig,scene,cam,api){
    if(!s||!rec?.grip.visible){prevs[h]=null;continue}
    const toolTip=s.grp.localToWorld(tipT[h].copy(s.tip)),base=s.grp.getWorldPosition(baseT[h])
    const prev=prevs[h],prevBase=prevBases[h]
-   if(prev&&cool<=0&&dt>0){
-    let travel=rig.position.clone().sub(priorRig)
+   if(prev&&priorKind[h]===s.kind&&cool<=0&&dt>0){
+    travel.subVectors(rig.position,priorRig[h])
     prev.add(travel);prevBase.add(travel)
     let speed=toolTip.distanceTo(prev)/dt
     if(speed>s.thr&&speed<24){
@@ -308,7 +309,8 @@ export function makeXR(renderer,rig,scene,cam,api){
      if(d)cool=.28
     }
    }
-   prevs[h]=toolTip.clone();prevBases[h]=base.clone();priorRig.copy(rig.position)
+   prevs[h]=previousTips[h].copy(toolTip);prevBases[h]=previousBases[h].copy(base)
+   priorRig[h].copy(rig.position);priorKind[h]=s.kind
   }
 
  }

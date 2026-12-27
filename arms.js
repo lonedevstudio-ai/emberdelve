@@ -22,7 +22,7 @@ import * as T from './three.module.min.js'
 export function makeArms(scene){
  const V=T.Vector3,up=new V(0,1,0),cloth=0x465042,dark=0x212b2b,web=0x333e36,
   trim=0x66705b,black=0x151d1e,rubber=0x293131,amber=0xf99038,
-  hide=0x593226,wood=0x774127,iron=0x394454,brass=0xd79849
+  hide=0x593226,iron=0x394454,brass=0xd79849
  const fabric=new T.MeshBasicMaterial({vertexColors:true})
  function part(parent,build){
   const pos=[],rgb=[]

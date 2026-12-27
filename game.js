@@ -11,7 +11,7 @@ export const relics = [
   ['Blood opal','Recover 12 health on each kill.','leech'],
   ['Frost sigil','Slow goblins by 20%.','slow'],
   ['Cinder rune','Add 4 damage to each strike.','fire'],
-  ['Hoard charm','Earn 5 more gold per kill.','gold'],
+  ['Hoard charm','Earn 5 more gold per kill.','hoard'],
   ['Iron heart','Heal now and gain 35 maximum health.','heart'],
   ['Stone tooth','A single blow breaks each vein.','miner']
 ]
@@ -317,7 +317,7 @@ export class Game{
     if(!lost)for(let k of ['gold','iron','crystal','coal'])this.p[k]+=(loot[k]||0)
     this.p.kills+=this.run.kills
     this.floor=0;this.run=null;this.hp=this.maxHP;this.foes=[];this.seams=[]
-    this.changed();this.validateItems('bank');return loot
+    this.validateItems('bank');this.changed();return loot
   }
   mine(o){
     if(!this.floor||o.hp<=0)return ''
@@ -353,7 +353,7 @@ export class Game{
     const n=this.damage+bonus
     f.hp=Math.max(0,f.hp-n);f.flash=.15
     if(f.hp)return '−'+n
-    let coins=(f.boss?38:10+this.floor*2)+(this.run.gold?5:0)
+    let coins=(f.boss?38:10+this.floor*2)+(this.run.hoard?5:0)
     this.run.gold+=coins;this.run.kills++
     if(this.run.leech)this.hp=Math.min(this.maxHP,this.hp+12)
     return '+'+coins+' gold'
@@ -413,8 +413,8 @@ export class Game{
   // The workpiece is a real object with a place (p.loc): 'none', 'hand'
   // (bare hand p.by), 'tongs' (clamped in the tongs one hand holds),
   // 'forge', 'anvil' or 'floor' (resting where it was set down, p.drop).
-  // Each hand (0 = left, 1 = right) holds '', 'piece', 'hammer' or
-  // 'tongs'. Every verb below is a state change, and every state change
+  // Each hand (0 = left, 1 = right) holds '', 'piece', 'hammer',
+  // 'coal' or 'tongs'. Every verb below is a state change, and every state change
   // ends in validateItems — FORGEBOUND's rule: one shared check that
   // re-verifies the item registration and repairs it, never patched at
   // one site in isolation, and never run per frame.
@@ -748,7 +748,7 @@ export class Game{
     if(this.floor||!this.okHand(hand))return false
     this.validateItems('take-coal')
     const p=this.p,source=fromFloor?'looseCoal':'coal'
-    if(!this.loadoutFree(hand)||p.packBy===hand){this.msg='Set down what you are holding first';return false}
+    if(!this.loadoutFree(hand)){this.msg='Set down what you are holding first';return false}
     if(!p[source]){this.msg='No coal here — mine iron veins or buy coal at the shop';return false}
     p[source]--;p.hands[hand]='coal';this.changed();return true
   }
@@ -1136,7 +1136,7 @@ export class Game{
     if(kind==='sword'&&(p.grade===''||p.gear.sword==='none'))return false // no blade forged yet: there is no sword to draw
     const loc=p.gear[kind]
     if(loc==='hand'+hand||loc==='hand'+(1-hand))return false // already in a hand — this one, or the other
-    if(p.hands[hand])return false // a smithy item has this hand: set it down first
+    if(p.hands[hand]||p.packBy===hand)return false
     if(this.gearHand(hand))this.stowHeldHome(hand)
     p.gear[kind]='hand'+hand
     this.changed();this.validateItems('draw');return true
@@ -1160,7 +1160,7 @@ export class Game{
     if(!this.okHand(hand))return false
     this.validateItems('draw-pick') // entry sweep, as in takeIron
     if(!p.pickLoc.startsWith('shoulder'))return false // already in a hand
-    if(p.hands[hand])return false
+    if(p.hands[hand]||p.packBy===hand)return false
     if(this.gearHand(hand))this.stowHeldHome(hand)
     this.pickFrom=+p.pickLoc.slice(-1)
     p.pickLoc='hand'+hand

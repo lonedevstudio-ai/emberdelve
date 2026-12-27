@@ -1,5 +1,5 @@
 import {Shape,V,group,glow,tint} from './draw.js'
-const pi=Math.PI,steel=0x87959e,iron=0x394454,shadow=0x212338,brass=0xd79849,gold=0xffcd68,wood=0x774127,hide=0x593226,coal=0x241c20
+const pi=Math.PI,steel=0x87959e,iron=0x394454,brass=0xd79849,gold=0xffcd68,wood=0x774127,hide=0x593226,coal=0x241c20
 export const edgeColors=[0xb3c0c8,0xe0ddce,0xb0dfff,0xff8f48,0x77eeff,0xa8a1ff,0xffca3d]
 // Stage 5: the ladder's metals in Emberdelve's palette, black iron to
 // heaven-forged — FORGEBOUND's TIER_MATSX order. tierMat(tier) dresses
