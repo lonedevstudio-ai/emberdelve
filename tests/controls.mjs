@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from '../three.module.min.js'
-import {makeXR} from '../vr.js'
+import {makeXR,handSettings,applyHandPose} from '../vr.js'
 
 function setup(){
  const scene=new T.Scene(),rig=new T.Group(),cam=new T.PerspectiveCamera()
@@ -147,4 +147,31 @@ test('The left pointer can hover before pressing, and the other trigger cannot c
  assert.equal(selected,0)
  key(0,0,true)
  assert.equal(selected,1)
+})
+
+test('Hand calibration drafts are independent, bounded and safe for old saves',()=>{
+ const empty=[[0,0,0,0,0,0],[0,0,0,0,0,0]]
+ const saved=handSettings()
+ assert.deepEqual(saved,empty)
+ const draft=handSettings(saved)
+ draft[1][3]=15
+ assert.deepEqual(saved,empty)
+ assert.deepEqual(draft[0],empty[0])
+ assert.deepEqual(handSettings([[999,-200,'50',Infinity,181,-182]]),[[150,-150,0,0,180,-180],empty[1]])
+ assert.deepEqual(handSettings(JSON.parse(JSON.stringify(draft))),draft)
+})
+
+test('Hand offsets use controller space and angles do not accumulate between frames',()=>{
+ const grip=new T.Group(),glove=new T.Group()
+ grip.add(glove)
+ grip.rotation.y=Math.PI/2
+ const pose=[20,10,-50,5,10,-15]
+ for(let i=0;i<90;i++)applyHandPose(glove,pose,-.47,.08)
+ assert.ok(glove.getWorldPosition(new T.Vector3()).distanceTo(new T.Vector3(-.05,.01,-.02))<1e-6)
+ const deg=Math.PI/180
+ const expected=new T.Quaternion().setFromEuler(new T.Euler(-.47+5*deg,10*deg,.08-15*deg))
+ assert.ok(glove.quaternion.angleTo(expected)<1e-6)
+ applyHandPose(glove,handSettings()[0],-.21)
+ assert.equal(glove.position.length(),0)
+ assert.deepEqual(glove.rotation.toArray(),[-.21,0,0,'XYZ'])
 })

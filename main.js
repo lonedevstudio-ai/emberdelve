@@ -8,7 +8,7 @@ import {tool,tierMat,lump} from './models.js'
 import {makeArms,blockTest} from './arms.js'
 import {Software} from './software.js'
 import {swordSlots} from './scenery.js'
-import {makeXR} from './vr.js'
+import {makeXR,handSettings,applyHandPose} from './vr.js'
 import {releaseBody,advanceFall,canStand} from './physics.js'
 const $=s=>document.getElementById(s)
 const pi=Math.PI,el=$('world'),touch=matchMedia('(pointer: coarse)').matches
@@ -31,6 +31,7 @@ let g=new Game(lastData.p)
 const snapAngles=[15,30,45,60,90],turnSpeeds=[45,60,90,120,150]
 function preferences(data){
  const p={sound:true,music:true,seated:false,...data}
+ p.handPose=handSettings(p.handPose)
  p.smooth=p.smooth===true;p.indexHold=p.indexHold===true
  if(!snapAngles.includes(p.snapAngle))p.snapAngle=30
  if(!turnSpeeds.includes(p.turnSpeed))p.turnSpeed=90
@@ -69,7 +70,7 @@ let armsRig=null,gearSword=null,gearShield=null,gearPick=null,gearKey=null,lumps
 const headProxy={position:V(),quaternion:new T.Quaternion()},gripProxy=[{position:V(),quaternion:new T.Quaternion()},{position:V(),quaternion:new T.Quaternion()}]
 const HOOK_P=V(-2.9,.59,3.4),STAND_P=V(-4.55,1.05,-1.2)
 const PACK_HOLD_P=V(0,-.05,-.15),PACK_HOLD_Q=new T.Quaternion().setFromEuler(new T.Euler(-.45,0,0)) // FORGEBOUND's held pose: a hand's length in front of the grip, tipped up, slot face toward the player
-const FORGE_C=V(-2.28,1.14,-2.67),ANVIL_C=V(-.28,1,-1.38),BIN_C=V(-3.65,.85,-.25),COALBIN_C=V(-3.65,.85,1.3)
+const FORGE_C=V(-2.28,1.14,-2.67),ANVIL_C=V(-.28,1,-1.38),BIN_C=V(-3.65,.85,-.25),COALBIN_C=V(-3.65,.85,1.3),AZBIN_C=V(-3.65,.85,2.85)
 const PIECE_FORGE=V(-2.28,1.26,-2.31),PIECE_ANVIL=V(-.28,1.07,-1.38)
 const HOME_HAMMER={p:V(-.98,.07,-1.38),e:new T.Euler(0,.7,pi/2)},HOME_TONGS={p:V(-1.5,1.13,-2.02),e:new T.Euler(-pi/2,0,pi)}
 const stat=(id,s)=>{if($(id).textContent!==String(s))$(id).textContent=s}
@@ -87,9 +88,9 @@ function setGuard(b){
  guard=b
 }
 function clearInput(){pressed={};drag=null;joy={x:0,z:0};setGuard(false);walk=null;$('stick').firstChild.style.transform=''}
-function showMenu(kicker,title,text,items,back=hideMenu){
+function showMenu(kicker,title,text,items,back=hideMenu,handDraft=null){
  clearInput()
- menu={kicker,title,text,items,back}
+ menu={kicker,title,text,items,back,handDraft}
  if(vr){xr.setMenu(menu);return}
  $('layer').hidden=false;$('close').hidden=!back
  stat('kicker',kicker);stat('heading',title);stat('detail',text)
@@ -111,12 +112,12 @@ const resume=option('Resume',hideMenu,true)
 function guide(i=0){
  let pages=[
   ['Into the hollows','Defeat the goblins and mine the orange veins for iron. Blue veins hold azurite for advanced blades. At each gate, return to the smithy or take a relic and go deeper. Falling costs everything in your pack. Banked loot and gear stay safe.'],
-  ['Quest controls','Left stick to move, click while moving to sprint. Right stick to turn, click to crouch or stand. Settings lets you choose snap or smooth turning and which button holds items. B or Y pauses and resumes. Aim and use either index trigger on menus. Hold the side grip to carry an item and release to let go. Use the index trigger for tongs, the shop and gates. Choosing index hold swaps these two buttons during play. Swing to strike. Raise the shield to block. Reach to your hips for sword and shield, or a shoulder for your pick. Release to stow. A or X opens the smithy shop.'],
+  ['Quest controls','Left stick to move, click while moving to sprint. Right stick to turn, click to crouch or stand. Settings lets you choose snap or smooth turning and which button holds items. B or Y pauses and resumes. Aim and use either index trigger on menus. Hold the side grip to carry an item and release to let go. Use the index trigger for tongs, the shop and gates. Choosing index hold swaps these two buttons during play. Swing to strike. Raise the shield to block. Reach to your hips for sword and shield, or a shoulder for your pick. Feel a pulse at a free hip for the sword or a shoulder for the pick. Release there to stow. Elsewhere they fall. Grab the handle to recover them. A or X opens the smithy shop.'],
   ['Sword shelf','Beside the mine gate are five empty sword slots. Release a forged sword with its handle over a slot to leave it there. Hold the handle to take it back. A sword on your hip trades places with the one you take. On screen, click a slot to store or take a sword. Store your current sword before forging its replacement to keep both. Each blade keeps its rank and grade.'],
   ['Screen controls',touch?'Drag to look. Move with the left pad. Tap a target to approach and strike. Use the tool button to draw or stow your sword, Q for the pick, and hold Guard with your shield drawn to block.':'Move with WASD. Drag to look or use the arrow keys. Click a target to approach and strike. E or Space uses the highlighted action. The tool button draws or stows your sword; Q draws or stows the pick on your shoulder. Hold right click or Shift to guard — with your shield drawn. Esc pauses.'],
-  ['The smithy','Your hands are real here: squeeze a grip to grab, let go to set things down. The ore, coal and azurite bins hold real, finite stock — their labels show the count, and what you mine only reaches them by banking at the gate. Take a blade’s worth of ore from the ore bin and carry it to the forge; one coal turns it into an ingot when you set it in. Grip coal to carry it, release over the coal bin to return it or at the forge to fuel the next blade. Otherwise the forge draws fuel automatically. Changed your mind before it is loaded? Let go of the ore at the bin and the recipe goes back into stock. Run a bin dry and there is no smithing until you mine. The forge only heats while you work the bellows beside it: grip the handle and pump — push down, pull up — or it just breathes on the embers. Glowing metal is tong work: grip the tongs, then hold the trigger closed on the metal to clamp it; let the trigger go to set it down. Take the ingot out in the green band, 70–80%: too early is undercooked, too long scorches, and 100% is scrap. Carry it to the anvil, take up the hammer and strike while it glows — cold hits do nothing, so reheat at the forge. Lower the blade right into the trough water at mid-heat, then hold the edge on the stone — it spins up under the blade — and stop in the green again: over-grinding breaks the blade. Cook, quench, hot hits and edge all set the grade — Rough, Fine or Masterwork — and the grade changes the blade’s damage. On a screen: click things to take, carry and use them.'],
+  ['The smithy','Your hands are real here: squeeze a grip to grab, let go to set things down. The ore, coal and azurite bins hold real, finite stock — their labels show the count, and what you mine only reaches them by banking at the gate. Take a blade’s worth of ore from the ore bin and carry it to the forge; one coal turns it into an ingot when you set it in. Take one blue crystal from the azurite bin and release it back there. Keep it in the bin for advanced recipes. Grip coal to carry it, release over the coal bin to return it or at the forge to fuel the next blade. Otherwise the forge draws fuel automatically. Changed your mind before it is loaded? Let go of the ore at the bin and the recipe goes back into stock. Run a bin dry and there is no smithing until you mine. The forge only heats while you work the bellows beside it: grip the handle and pump — push down, pull up — or it just breathes on the embers. Glowing metal is tong work: grip the tongs, then hold the trigger closed on the metal to clamp it; let the trigger go to set it down. Take the ingot out in the green band, 70–80%: too early is undercooked, too long scorches, and 100% is scrap. Carry it to the anvil, take up the hammer and strike while it glows — cold hits do nothing, so reheat at the forge. Lower the blade right into the trough water at mid-heat, then hold the edge on the stone — it spins up under the blade — and stop in the green again: over-grinding breaks the blade. Cook, quench, hot hits and edge all set the grade — Rough, Fine or Masterwork — and the grade changes the blade’s damage. On a screen: click things to take, carry and use them.'],
   ['Survive the deep','Watch for Guard! above a goblin. Raise your drawn shield into the blow itself to block it — the faster it meets the blow, the longer the goblin is stunned — then counter for bonus damage. Defeat Grimjaw on depth five for a bounty. Visit the striped shop in the smithy to spend your gold.'],
-  ['The pack, orders & slots','Your backpack hangs on a hook in the south-west of the smithy. Take it down and put it on by hand before you descend — whatever you carry through the gate is what you have down there; nothing is equipped for you. Reach over a shoulder and squeeze the grip to swing the pack round: hover a held item over a lit slot and let go to store it, grip a filled slot to take the item back, touch the arrows to turn its three pages. A tool stowed on one shoulder means the pack works from the other; with no tool stowed, either shoulder works. Down the mine the worn pack is your run pack made physical: broken veins drop lumps — pick them up with a grip at the piece and store them by hand. Banking at the gate empties the pack into the bins; falling loses what the run holds. At home, hang the pack back on its hook by hand whenever you like — what is in it stays in it. The order board by the gate pays gold for EXTRA blades: set “Forging for: the order board” there, forge as usual, and the blade goes to your ready stock instead of your back; deliver when it fits the order. Orders are never required. Three save slots live on the title screen and in the pause menu — rename them, and a new game over an old save always asks twice. Set Item Positions (pause menu) lets you teach how each thing sits in your hand: arm a pairing, then grab the item the way you want it held.']
+  ['The pack, orders & slots','Your backpack hangs on a hook in the south-west of the smithy. Take it down and put it on by hand before you descend — whatever you carry through the gate is what you have down there; nothing is equipped for you. Reach over a shoulder and squeeze the grip to swing the pack round: hover a held item over a lit slot and let go to store it, grip a filled slot to take the item back, touch the arrows to turn its three pages. A tool stowed on one shoulder means the pack works from the other; with no tool stowed, either shoulder works. Down the mine the worn pack is your run pack made physical: broken veins drop lumps — pick them up with a grip at the piece and store them by hand. Banking at the gate empties the pack into the bins; falling loses what the run holds. At home, hang the pack back on its hook by hand whenever you like — what is in it stays in it. The order board by the gate pays gold for EXTRA blades: set “Forging for: the order board” there, forge as usual, and the blade goes to your ready stock instead of your back; deliver when it fits the order. Orders are never required. Three save slots live on the title screen and in the pause menu — rename them, and a new game over an old save always asks twice. Pause and choose Set item positions to adjust each VR hand. In the smithy you can also choose a pairing and grab the tool to teach its grip.']
  ]
  const exit=playing?pause:hideMenu
  const lastPage=pages.length-1
@@ -152,7 +153,7 @@ function pause(){
  const stock=(g.floor?'Haul':'Stock')+'   ·   '+r.iron+' iron   ·   '+r.crystal+' azurite   ·   '+r.coal+' coal   ·   '+r.gold+' gold'
  showMenu('Emberdelve   ·   Paused',g.floor?zones[g.floor-1]:'The smithy',
   [stats,stock,g.objective,!g.floor&&g.p.order&&orderText(g.p.order),g.run?.mods.length&&g.run.mods.join(', ')].filter(Boolean).join('\n'),
-  [resume,...(g.floor?[option(g.complete?'Visit the gate':'Abandon run',g.complete?gate:abandon)]:[option('Smith’s shop',shop),option('Order board',ordersMenu),option('Backpack',packMenu),option('Set item positions',posMenu),option('Enter the mine',launch,false,'','',g.p.stage!==0)]),
+  [resume,...(g.floor?[option(g.complete?'Visit the gate':'Abandon run',g.complete?gate:abandon),option('Set item positions',posMenu)]:[option('Smith’s shop',shop),option('Order board',ordersMenu),option('Backpack',packMenu),option('Set item positions',posMenu),option('Enter the mine',launch,false,'','',g.p.stage!==0)]),
   option('Save slots',()=>slotsMenu(pause)),option('Field guide',()=>guide()),option('Settings',settings),option('Main menu',()=>g.run?abandon(true):quit())])
 }
 function abandon(title=false){
@@ -265,12 +266,56 @@ function packMenu(){
 // Each pairing resets on its own; the setter stays until the player
 // has set everything and says to remove it.
 let teachArm=null
-function posMenu(){
- showMenu('Teach the game','Set item positions','Pick a pairing, then grab the item the way you want to hold it — that grab is saved. Hot metal teaches Piece in Tongs: clamp it as you want it held.',[
-  ...POS_KEYS.map(k=>option((teachArm===k?'● ':'')+POS_LABEL[k],()=>{teachArm=k;hideMenu();notify('Setting: '+POS_LABEL[k]+' — grab it the way you want it held',2.6)},false,g.p.pos[k]?'Your taught position':'Default position')),
-  ...POS_KEYS.map(k=>option('Reset '+POS_LABEL[k],()=>{if(g.resetPos(k)){if(teachArm===k)teachArm=null;posMenu()}},false,g.p.pos[k]?'Back to the default':'Already the default', '',!g.p.pos[k])),
-  option('Back',pause,true)
- ],pause)
+function posMenu(status=''){
+ const intro=g.floor?'Adjust your VR hands here. Teach individual tool grips back in the smithy.':'Adjust your VR hands or choose a pairing and grab the item to teach its grip. Clamp hot metal to teach Piece in Tongs.'
+ const items=[option('Hand position & angles',editHands,false,'Left and right · X, Y, Z · Pitch, yaw, roll')]
+ if(!g.floor){
+  for(const k of POS_KEYS)items.push(option((teachArm===k?'● ':'')+POS_LABEL[k],()=>{
+   teachArm=k;hideMenu();notify('Setting: '+POS_LABEL[k]+' — grab it the way you want it held',2.6)
+  },false,g.p.pos[k]?'Your taught position':'Default position'))
+  items.push(option('Reset taught grips',resetGrips))
+ }
+ items.push(option('Back',pause,true))
+ showMenu('Teach the game','Set item positions',status||intro,items,pause)
+}
+function resetGrips(){
+ showMenu('Set item positions','Reset taught grips','Choose a grip to restore its default. Your hand settings stay the same.',[
+  ...POS_KEYS.map(k=>option('Reset '+POS_LABEL[k],()=>{
+   if(g.resetPos(k)){if(teachArm===k)teachArm=null;resetGrips()}
+  },false,g.p.pos[k]?'Back to the default':'Already the default','',!g.p.pos[k])),
+  option('Back',posMenu,true)
+ ],posMenu)
+}
+function editHands(){
+ const draft=handSettings(prefs.handPose)
+ const labels=['X · Left / right','Y · Down / up','Z · Forward / back','Pitch · X','Yaw · Y','Roll · Z']
+ let h=1,axis=0,fine=false
+ const cancel=()=>posMenu()
+ const commit=()=>{
+  prefs.handPose=handSettings(draft);save()
+  posMenu(persistent?'Hand settings saved for this forge.':'Settings applied for this session. Browser storage is unavailable.')
+ }
+ function paint(){
+  const pose=draft[h],linear=axis<3,step=linear?(fine?5:20):(fine?1:5)
+  const fmt=(value,i)=>(value>0?'+':'')+(i<3?value/10+' cm':value+'°')
+  const values=['X','Y','Z','Pitch','Yaw','Roll'].map((name,i)=>name+' '+fmt(pose[i],i))
+  const adjust=delta=>{
+   pose[axis]=clamp(pose[axis]+delta,linear?-150:-180,linear?150:180)
+   paint()
+  }
+  const hand=h?'Right':'Left',limit=linear?150:180
+  showMenu('Set item positions   ·   VR',hand+' hand',values.slice(0,3).join('   ·   ')+'\n'+values.slice(3).join('   ·   '),[
+   option('Switch to '+(h?'left':'right')+' hand',()=>{h=1-h;paint()}),
+   option('Cycle axis',()=>{axis=(axis+1)%6;paint()},false,'',labels[axis]),
+   option('Step size',()=>{fine=!fine;paint()},false,'',(fine?'Fine':'Coarse')+' · '+fmt(step,axis).slice(1)),
+   option('−  Decrease',()=>adjust(-step),false,'',fmt(pose[axis],axis),pose[axis]<=-limit),
+   option('+  Increase',()=>adjust(step),false,'',fmt(pose[axis],axis),pose[axis]>=limit),
+   option('Reset '+hand.toLowerCase()+' hand',()=>{pose.fill(0);paint()}),
+   option('Save both hands',commit,true),
+   option('Cancel',cancel)
+  ],cancel,draft)
+ }
+ paint()
 }
 function captureTeach(key,anchor,item){
  // rel = anchorQuat⁻¹ · (itemPos − anchorPos), anchorQuat⁻¹ · itemQuat
@@ -404,7 +449,7 @@ function pickStart(immersive){
  ],hideMenu)
 }
 function quit(){
- if(!g.floor)g.tidyCoal()
+ if(!g.floor)g.tidyMaterials()
  hideMenu();playing=false;clearInput();room?.free();room=null
  if(vr){autoEnd=true;renderer.xr.getSession()?.end().catch(()=>{})}
  el.hidden=true;$('hud').hidden=true;$('title').hidden=false
@@ -494,7 +539,7 @@ function changeRoom(){
  hideMenu();clearInput()
  for(const grp of Object.values(packSmithyMini))if(grp.parent!==room?.root)dispose(grp)
  packSmithyMini={};posCacheV=-1
- room?.free();room=build(scene,g)
+ room?.free();room=build(scene,g);gearFalls={}
  yaw=0;pitch=g.floor?-.139:-.176
  rig.position.set(0,0,g.floor?CAVE_ENTRY_Z:4.12);rig.rotation.set(0,0,0)
  if(vr)xr.reset()
@@ -538,7 +583,7 @@ function handKind(h){
 function handOfGear(kind){return g.p.gear[kind]==='hand0'?0:g.p.gear[kind]==='hand1'?1:-1}
 function swordDrawn(){return handOfGear('sword')>=0}
 function weaponName(){
- const nm=k=>k==='coal'?'Coal':k==='piece'?g.pieceName:k==='hammer'?'Hammer':k==='tongs'?(g.p.clamp?'Tongs + '+g.pieceName:'Tongs'):k==='sword'?g.blade:k==='pick'?'Pickaxe':k==='shield'?'Shield':''
+ const nm=k=>k==='azurite'?'Azurite':k==='coal'?'Coal':k==='piece'?g.pieceName:k==='hammer'?'Hammer':k==='tongs'?(g.p.clamp?'Tongs + '+g.pieceName:'Tongs'):k==='sword'?g.blade:k==='pick'?'Pickaxe':k==='shield'?'Shield':''
  return nm(handKind(1))||nm(handKind(0))||'Bare hands'
 }
 function equip(force=false){
@@ -553,7 +598,7 @@ function equip(force=false){
  toolId=id
  if(held){dispose(held);held=null}
  if(offhand){dispose(offhand);offhand=null}
- if(vr){left.position.set(0,0,0);right.position.set(0,0,0);left.scale.setScalar(1);right.scale.setScalar(1)}
+ if(vr){left.scale.setScalar(1);right.scale.setScalar(1)}
  $('tool').querySelector('use').setAttribute('href',g.floor?(handKind(1)==='pick'?'#pick':'#cross'):'#coin')
  $('tool').querySelector('span').textContent=g.floor?weaponName():'Shop'
 }
@@ -606,7 +651,7 @@ function focus(){
  }
  // Smithy: focus follows the work — what the flat hand should act on.
  const carrying=g.p.hands[0]==='piece'||(g.p.hands[0]==='tongs'&&g.p.clamp)
- if(g.p.hands[0]==='coal')return room.targets.find(o=>o.type==='coal')
+ if(['coal','azurite'].includes(g.p.hands[0]))return room.targets.find(o=>o.type===g.p.hands[0])
  if(carrying)return room.targets.find(o=>o.type===({1:'forge',4:'anvil',5:'anvil',6:'water',7:'water',8:'stone'}[g.p.stage]||'forge'))
  if(g.p.hands[0]==='hammer'&&g.p.stage===5&&g.p.loc==='anvil')return room.targets.find(o=>o.type==='anvil')
  if(g.p.stage===2&&g.p.loc==='forge')return room.targets.find(o=>o.type==='bellows') // heating is pumping work now (Stage 3)
@@ -622,7 +667,7 @@ function actionName(o){
  if(o.type==='shop')return 'Open shop'
  if(o.type==='orders')return 'Order board'
  if(o.type==='pack')return 'Backpack · '+g.p.pack.filter(Boolean).length+' / 27'
- if(o.type==='azurite')return 'Azurite bin · '+g.p.crystal
+ if(o.type==='azurite')return (g.p.hands[0]==='azurite'?'Return azurite':'Take azurite')+' · '+g.p.crystal
  if(o.type==='shelf'){
   const blade=g.p.shelf[o.slot]
   return blade?'Take '+blade.grade+' sword · rank '+(blade.rank+1):'Store sword · slot '+(o.slot+1)
@@ -679,8 +724,8 @@ function use(o,physical=false,speed=0){
  // Stage 8: no tool is ever swapped or auto-selected — a foe needs
  // the sword actually drawn (in either hand), a vein the pick
  // actually drawn. Anything else is a reminder, not a swap.
- if(type==='foe'&&!swordDrawn()){notify(g.p.grade?'Draw your sword first — reach to its hip and grip':'No sword yet — forge your first blade at the smithy',1.4);return false}
- if(type==='ore'&&g.p.pickLoc!=='hand0'&&g.p.pickLoc!=='hand1'){notify('Draw your pick first — reach over your shoulder and grip',1.4);return false}
+ if(type==='foe'&&!swordDrawn()){notify(g.p.gear.sword==='floor'?'Pick up your sword by its handle':g.p.grade?'Draw your sword first — reach to its hip and grip':'No sword yet — forge your first blade at the smithy',1.4);return false}
+ if(type==='ore'&&g.p.pickLoc!=='hand0'&&g.p.pickLoc!=='hand1'){notify(g.p.pickLoc==='floor'?'Pick up your pickaxe by its handle':'Draw your pick first — reach over your shoulder and grip',1.4);return false}
  let reach=type==='foe'?1.99:type==='ore'?1.88:1.8
  if(!physical&&dist(o)>reach){
   if(vr){buzz(.21,32);return false}
@@ -767,16 +812,16 @@ function placeCarried(h,zone,pos){
 function atBin(p,c){
  return Math.abs(p.x-c.x)<.94&&Math.abs(p.z-c.z)<.66&&p.y>.48&&p.y<1.68
 }
-function getCoal(h,loose=null){
- if(!g.takeCoal(h,!!loose)){failMsg();return}
- const L=loose||{grp:lump(scene,'coal'),kind:'coal',n:1}
+function getMaterial(h,kind,loose=null){
+ if(!g.takeMaterial(h,kind,!!loose)){failMsg();buzz(.15,32,h?'right':'left');return}
+ const L=loose||{grp:lump(scene,kind),kind,n:1}
  if(!loose)lumps.push(L)
  L.fall=null;L.heldBy=h;fx('guard',.3);buzz(.34,38,h?'right':'left');afterSmith()
- notify('Coal in hand — return it to the coal bin or fuel the forge')
+ notify(kind==='azurite'?'Azurite in hand — return it to the blue bin for crafting':'Coal in hand — return it to the coal bin or fuel the forge')
 }
-function putCoal(h,zone,pos,velocity){
+function putMaterial(h,zone,pos,velocity){
  const i=lumpInHand(h)
- if(i<0||!g.releaseCoal(h,zone))return
+ if(i<0||!g.dropHand(h,zone))return
  const L=lumps[i]
  if(zone==='floor'){
   dropLump(L,pos,velocity)
@@ -792,10 +837,10 @@ function depositAtBin(h){
  return false
 }
 // ---- Stage 8: the carried loadout, worked by hand -----------------------
-// Hold to draw, release to stow. Loose materials use their own drop paths.
+// Grab near the handle. Only release very close to a slot to stow.
 const slotP={position:V(),quaternion:new T.Quaternion()}
-// The shoulder radii overlap. Resolve by actual distance instead of
-// letting the left side swallow a reach directly over the right.
+// Even the wider draw radii fit between the shoulders (38 cm apart).
+const gearRadii={hip:{draw:.16,store:.105},shoulder:{draw:.18,store:.125}}
 function nearestSlot(pos,zone,limit=Infinity){
  let best
  for(const name of ['hip0','hip1','shoulder0','shoulder1']){
@@ -804,7 +849,8 @@ function nearestSlot(pos,zone,limit=Infinity){
   if(!zone&&(hip?g.p.gear.sword!==name&&g.p.gear.shield!==name:g.p.pickLoc!==name&&g.p.packLoc!=='back'))continue
   if(!armsRig?.anchor(name,slotP.position,slotP.quaternion))continue
   const distance=pos.distanceTo(slotP.position)
-  if(distance<limit&&distance<(hip?.36:.42)){limit=distance;best=name}
+  const radius=gearRadii[hip?'hip':'shoulder']
+  if(distance<limit&&distance<(zone?radius.store:radius.draw)){limit=distance;best=name}
  }
  return best
 }
@@ -812,32 +858,103 @@ function shelfNear(pos){
  if(g.floor)return -1
  return swordSlots.findIndex(s=>Math.abs(pos.x-s.x)<=.28&&Math.abs(pos.y-s.y)<.39&&Math.abs(pos.z-s.z)<.49)
 }
-function releaseGear(h){
+let gearFalls={}
+const bladeRoll=new T.Quaternion().setFromAxisAngle(V(0,1,0),-pi/2)
+function flatGear(kind,yaw,q){
+ q.setFromEuler(tvE.set(0,yaw,-pi/2,'YXZ'))
+ if(kind==='sword')q.multiply(bladeRoll)
+ return q
+}
+function looseYaw(body,yaw,kind){
+ const length=kind==='pick'?.68:1.1
+ const x=body.x+Math.cos(yaw)*length,z=body.z-Math.sin(yaw)*length
+ return (body.cave?Math.hypot(x,z)>5.1:Math.abs(x)>5||Math.abs(z)>5)?Math.atan2(body.z,-body.x):yaw
+}
+function dropWeapon(h,kind,pos,velocity){
+ const body=releaseBody(pos,velocity,.055,!!g.floor,.08)
+ const q=handGroup(h).getWorldQuaternion(new T.Quaternion())
+ const dir=V(0,1,0).applyQuaternion(q)
+ const yaw=looseYaw(body,Math.hypot(dir.x,dir.z)<.1?pi/2:Math.atan2(-dir.z,dir.x),kind)
+ // Save a recoverable landing point even if the page closes mid-flight.
+ if(g.dropGear(h,{x:body.x,y:body.rest,z:body.z,yaw})){
+  gearFalls[kind]={body,q,flat:flatGear(kind,yaw,new T.Quaternion())}
+ }
+}
+function stepWeapons(dt){
+ for(const kind of ['sword','pick']){
+  const fall=gearFalls[kind]
+  if(!fall)continue
+  const d=g.p.gearDrop[kind]
+  if(!d){delete gearFalls[kind];continue}
+  const {body,q,flat}=fall
+  if(advanceFall(body,dt))fx('guard',0,.4)
+  q.slerp(flat,body.done?1:1-Math.exp(-10*dt))
+  if(body.done){
+   const {x,y,z}=body
+   Object.assign(d,{x,y,z,yaw:looseYaw(body,d.yaw,kind)})
+   delete gearFalls[kind];g.changed()
+  }
+ }
+}
+function poseLoose(kind,grp){
+ const fall=gearFalls[kind],d=g.p.gearDrop[kind]
+ grp.position.copy(fall?.body||d)
+ if(fall)grp.quaternion.copy(fall.q)
+ else flatGear(kind,d.yaw,grp.quaternion)
+ grp.visible=true
+}
+function storageTarget(kind,pos){
+ if(kind==='pick')return nearestSlot(pos,'shoulder')
+ const hip=nearestSlot(pos,'hip')
+ return hip&&hip!==g.p.gear[kind==='sword'?'shield':'sword']?hip:null
+}
+const lastTarget=[null,null]
+function storageFeedback(h){
+ const kind=g.gearHand(h)
+ if(menu||!vr||(kind!=='sword'&&kind!=='pick')){lastTarget[h]=null;return}
+ const target=storageTarget(kind,gripProxy[h].position)
+ // One short pulse as the hand enters a valid slot, before release.
+ if(target&&lastTarget[h]!==target)buzz(.22,24,h?'right':'left')
+ lastTarget[h]=target
+}
+function releaseGear(h,velocity){
  const held=g.gearHand(h)
  if(!held)return false
  const pos=handGroup(h).getWorldPosition(tv1)
+ let stored=false
  if(held==='pick'){
-  const shoulder=nearestSlot(pos,'shoulder')
-  g.stowPick(h,shoulder?+shoulder.at(-1):g.pickFrom??1)
- }
- else if(held==='shield'&&!g.floor&&pos.distanceTo(STAND_P)<.55)g.stowGear(h,held,'stand')
+  const shoulder=storageTarget(held,pos)
+  stored=shoulder&&g.stowPick(h,+shoulder.at(-1))
+ }else if(held==='shield'&&!g.floor&&pos.distanceTo(STAND_P)<.55)stored=g.stowGear(h,held,'stand')
  else{
   const slot=held==='sword'?shelfNear(pos):-1
-  if(slot>=0&&g.shelfSword(h,slot))buzz(.45,42,h?'right':'left')
-  else{
-   const hip=nearestSlot(pos,'hip')
-   if(!hip||!g.stowGear(h,held,hip)){
-    g.stowHeldHome(h);g.changed()
-   }
+  if(slot>=0)stored=g.shelfSword(h,slot)
+  if(!stored){
+   const hip=storageTarget(held,pos)
+   stored=hip&&g.stowGear(h,held,hip)
   }
  }
+ if(stored)buzz(.4,36,h?'right':'left')
+ else if(held==='shield'){g.stowHeldHome(h);g.changed()}
+ else dropWeapon(h,held,pos,velocity)
  fx('guard',-.2,.5);equip();return true
 }
-function loadoutGrip(h,worldDistance){
+function loadoutGrip(h,worldDistance,looseDistance=worldDistance){
  const pos=handGroup(h).getWorldPosition(tv1)
+ let loose=null,limit=Math.min(.32,looseDistance)
+ for(const kind of ['sword','pick']){
+  const d=g.p.gearDrop[kind]
+  if(!d)continue
+  const dist=pos.distanceTo(gearFalls[kind]?.body||d)
+  if(dist<limit){limit=dist;loose=kind}
+ }
+ if(loose&&(loose==='pick'?g.drawPick(h):g.drawGear(h,'sword'))){
+  delete gearFalls[loose];fx('guard',.35);buzz(.4,40,h?'right':'left');equip();return true
+ }
  const slot=shelfNear(pos)
  if(slot>=0&&g.p.shelf[slot]){
   if(g.takeSword(h,slot)){fx('guard',.35);buzz(.4,40,h?'right':'left');equip()}
+  else if(g.p.gear.sword==='floor')notify('Stow your loose sword before taking another',1.5)
   return true
  }
  const nearest=nearestSlot(pos,null,worldDistance)
@@ -860,7 +977,7 @@ function loadoutGrip(h,worldDistance){
   return false
  }
  // The pack on its hook: a grip at the pack takes it down.
- if(!g.floor&&g.p.packLoc==='hook'&&pack&&pos.distanceTo(HOOK_P)<.62){
+ if(!g.floor&&g.p.packLoc==='hook'&&pack&&pos.distanceTo(HOOK_P)<Math.min(.62,worldDistance)){
   if(g.takePack(h)){packHeldBy=h;fx('guard',.2);notify('Backpack in hand — let go to wear it on your back, or let go at the hook to hang it back',2.4);return true}
  }
  return false
@@ -939,7 +1056,7 @@ function caveGrip(h){
  if(best){best.fall=null;best.heldBy=h;fx('guard',.3);notify((best.kind==='azurite'?'Azurite':best.kind==='coal'?'Coal':'Iron')+' in hand — swing your pack round and store it',1.4)}
 }
 function caveRelease(h,velocity){
- if(!playing||menu||!g.floor||releaseGear(h))return
+ if(!playing||menu||!g.floor||releaseGear(h,velocity))return
  if(packHeldBy===h){
   packHeldBy=-1;pack.packHover=-1;arrowLatch=0
   if(g.wearPack())fx('guard',-.2,.5)
@@ -989,23 +1106,24 @@ function grabWith(h){
  for(const L of lumps)if(L.heldBy<0)consider(L,L.grp.position)
  // Compare a hand at the bin rim to the actual lip, not the bin centre.
  // Otherwise a sword on the near hip can intercept a scoop of coal.
- const bin=!g.p.stage&&atBin(pos,BIN_C)?BIN_C:atBin(pos,COALBIN_C)?COALBIN_C:null
+ const bin=!g.p.stage&&atBin(pos,BIN_C)?BIN_C:atBin(pos,COALBIN_C)?COALBIN_C:atBin(pos,AZBIN_C)?AZBIN_C:null
+ const looseDistance=bd
  if(!best&&bin)bd=Math.hypot(Math.max(0,Math.abs(pos.x-bin.x)-.62),pos.y-.96,Math.max(0,Math.abs(pos.z-bin.z)-.41))
- if(loadoutGrip(h,bd))return
+ if(loadoutGrip(h,bd,looseDistance))return
  if(!best&&bin===BIN_C){
   g.msg=''
   if(g.takeIron(h)){fx('guard',.3);notify('Iron ore in hand — carry it to the forge',1.5);afterSmith()}
   else{notify(g.msg||('You need '+recipe()));g.msg=''}
   return
  }
- if(!best&&bin===COALBIN_C){getCoal(h);return}
- if(best&&typeof best==='object')getCoal(h,best)
+ if(!best&&bin){getMaterial(h,bin===AZBIN_C?'azurite':'coal');return}
+ if(best&&typeof best==='object')getMaterial(h,best.kind,best)
  else if(best==='piece')takePieceWith(h)
  else if(best){g.msg='';if(g.grabTool(h,best)){fx('guard',.3);if(teachArm===best+'Hand')captureTeach(best+'Hand',handGroup(h),best==='hammer'?room.hammerItem:room.tongsItem);afterSmith()}else failMsg()}
 
 }
 function releaseWith(h,velocity){
- if(!playing||menu||g.floor||releaseGear(h))return
+ if(!playing||menu||g.floor||releaseGear(h,velocity))return
  // Letting go of the bellows handle is just letting go — the hand was
  // never holding a game.js item, so this comes before the hand check.
  if(bellowsHand===h){bellowsHand=-1;fx('guard',-.2,.5);return}
@@ -1033,9 +1151,10 @@ function releaseWith(h,velocity){
   if(!g.p.hands[h])return
  }
  const held=g.p.hands[h],pos=handGroup(h).getWorldPosition(tv1)
- if(held==='coal'){
-  const zone=atBin(pos,COALBIN_C)?'coal':zoneAt(pos)==='forge'?'forge':'floor'
-  putCoal(h,zone,pos,velocity);return
+ if(held==='coal'||held==='azurite'){
+  const bin=held==='azurite'?AZBIN_C:COALBIN_C
+  const zone=atBin(pos,bin)?held:held==='coal'&&zoneAt(pos)==='forge'?'forge':'floor'
+  putMaterial(h,zone,pos,velocity);return
  }
  const piecePos=held==='tongs'&&g.p.clamp?room.piece.position:pos
  const hasPiece=carrying(h)
@@ -1065,6 +1184,7 @@ function dropLump(L,pos,velocity){
  L.fall=releaseBody(pos,velocity,.05,!!g.floor,.18)
 }
 function stepDrops(dt){
+ stepWeapons(dt)
  for(const L of lumps)if(L.fall&&L.heldBy<0){
   advanceFall(L.fall,dt)
   L.grp.position.set(L.fall.x,L.fall.y,L.fall.z)
@@ -1344,11 +1464,9 @@ function useHome(o,physical){
   else if(g.p.hands[h])notify('Your hand is full — set down what it holds first')
   else if(g.takeIron(h)){fx('guard',.3);notify('Iron ore in hand — carry it to the forge',1.5);afterSmith()}
   else{notify(g.msg||('You need '+recipe()));g.msg=''}
- }else if(type==='coal'){
-  if(g.p.hands[h]==='coal')putCoal(h,'coal')
-  else getCoal(h)
- }else if(type==='azurite'){
-  notify('Azurite bin — '+g.p.crystal+' crystals in stock. Starting a blade of rank 3 or up draws its azurite from here',1.8)
+ }else if(type==='coal'||type==='azurite'){
+  if(g.p.hands[h]===type)putMaterial(h,type)
+  else getMaterial(h,type)
  }else if(type==='stand'){
   // Stage 8: the shield stand, flat-style — click to take the
   // shield off it, click with the shield in hand to rest it back.
@@ -1358,7 +1476,7 @@ function useHome(o,physical){
  }else if(type==='piece')takePieceWith(h)
  else if(type==='hammer'||type==='tongs')clickTool(h,type)
  else if(type==='forge'){
-  if(g.p.hands[h]==='coal')putCoal(h,'forge')
+  if(g.p.hands[h]==='coal')putMaterial(h,'forge')
   else if(carrying(h))placeCarried(h,'forge')
   else if(g.p.loc==='forge')takePieceWith(h)
   else notify(g.objective)
@@ -1395,7 +1513,7 @@ function clickTool(h,kind){
   if(g.releaseTool(h)){toolRest[kind]={p:(kind==='hammer'?HOME_HAMMER:HOME_TONGS).p.clone(),q:new T.Quaternion().setFromEuler((kind==='hammer'?HOME_HAMMER:HOME_TONGS).e)};fx('guard',-.2,.6);afterSmith()}
   return
  }
- if(g.p.hands[h]==='coal'){notify('Return the coal or fuel the forge first');return}
+ if(['coal','azurite'].includes(g.p.hands[h])){notify('Return the '+g.p.hands[h]+' to its bin first');return}
  if(g.p.hands[h]==='piece'){notify('Set down the '+g.pieceName.toLowerCase()+' first');return}
  if(g.p.hands[h]==='tongs'&&g.p.clamp&&room.piece){
   const pz=[room.piece.position.x,.07,room.piece.position.z]
@@ -1527,6 +1645,7 @@ function poseGear(){
   const loc=g.p.gear.sword
   if(loc==='hand0'||loc==='hand1')atHand(gearSword,+loc.slice(-1))
   else if(loc==='hip0'||loc==='hip1'){armsRig.anchor(loc,gearSword.position,gearSword.quaternion);gearSword.quaternion.multiply(HIP_Q[+loc.slice(-1)]);gearSword.visible=true}
+  else if(loc==='floor')poseLoose('sword',gearSword)
   else gearSword.visible=false
  }
  if(gearShield){
@@ -1541,11 +1660,11 @@ function poseGear(){
  if(gearPick){
   const loc=g.p.pickLoc
   if(loc==='hand0'||loc==='hand1')atHand(gearPick,+loc.slice(-1))
+  else if(loc==='floor')poseLoose('pick',gearPick)
   else{
    const s=+loc.slice(-1)
-   armsRig.anchor('back',slotP.position,slotP.quaternion)
-   gearPick.position.copy(slotP.position).add(tv1.set(s?.17:-.17,.26,.02).applyQuaternion(slotP.quaternion))
-   gearPick.quaternion.copy(slotP.quaternion).multiply(tvQ.setFromEuler(tvE.set(.35,0,s?-.55:.55)))
+   armsRig.anchor(loc,gearPick.position,gearPick.quaternion)
+   gearPick.quaternion.multiply(tvQ.setFromEuler(tvE.set(.35,0,s?-.55:.55,'XYZ')))
    gearPick.visible=true
   }
  }
@@ -1720,8 +1839,11 @@ function arms(){
  if(vr){
    left.visible=!!xr.hands.left?.grip.visible&&!menu
    right.visible=!!xr.hands.right?.grip.visible&&!menu
-   right.rotation.set(-.47-.65*a,0,s?.08+.64*a:0)
-   left.rotation.set(-.21,0,0)
+   // The glove, tool, grip tests and physical strike share one pose.
+   // Menu pointers remain on the unmodified XR target rays.
+   const hands=menu?.handDraft||prefs.handPose
+   applyHandPose(right,hands[1],-.47-.65*a,s?.08+.64*a:0)
+   applyHandPose(left,hands[0],-.21)
    return
  }
  let w=clamp(cam.aspect,.58,1.58),bob=Math.sin(step*pi/.83)*.012
@@ -1794,6 +1916,7 @@ function armsFrame(dt){
  for(let h=0;h<2;h++){const hg=handGroup(h);hg.getWorldPosition(gripProxy[h].position);hg.getWorldQuaternion(gripProxy[h].quaternion)}
  const held=h=>vrGrip[h]||!!heldItem(h)
  armsRig.update(headProxy,gripProxy[0],gripProxy[1],held(0),held(1),dt)
+ storageFeedback(0);storageFeedback(1)
  poseGear()
  if(pack)posePack()
 }

@@ -10,6 +10,19 @@ function panel(w,h,width,parent){
 function line(ctx,text,x,y,n,color,font,max){
  ctx.font=n+'px '+font;ctx.fillStyle=color;ctx.fillText(text,x,y,max)
 }
+// Local controller offsets in millimetres and degrees, left then right.
+// Make a fresh copy for editing so autosaves cannot commit a preview.
+export function handSettings(value){
+ return [0,1].map(h=>[0,1,2,3,4,5].map(axis=>{
+  const v=value?.[h]?.[axis],limit=axis<3?150:180
+  return Number.isFinite(v)?clamp(Math.round(v),-limit,limit):0
+ }))
+}
+export function applyHandPose(group,pose,pitch,roll=0){
+ const deg=Math.PI/180
+ group.position.set(pose[0]*.001,pose[1]*.001,pose[2]*.001)
+ group.rotation.set(pitch+pose[3]*deg,pose[4]*deg,roll+pose[5]*deg,'XYZ')
+}
 export function makeXR(renderer,rig,scene,cam,api){
  const xr=renderer.xr,ray=new T.Raycaster(),q=new T.Quaternion()
  xr.enabled=true;xr.setReferenceSpaceType('local-floor');xr.setFramebufferScaleFactor(.92)
@@ -85,6 +98,8 @@ export function makeXR(renderer,rig,scene,cam,api){
    menu=null;api.end()
  })
  function setMenu(v){
+  // Keep the controls stationary while the player fine-tunes a hand.
+  if(v?.handDraft&&v.handDraft===menu?.handDraft){menu=v;paint();return}
   resetMotion();sprint=false;menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
   if(!v)return
   paint()

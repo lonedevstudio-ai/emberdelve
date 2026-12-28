@@ -233,3 +233,84 @@ test('Bin ore matches mined iron until the forge accepts it and replaces it with
  assert.ok(size.x>3*size.z && size.x>3*size.y)
  assert.equal(restored.returnIron(1),false)
 })
+
+test('Azurite from a banked vein can be picked up, set down and returned in either hand',()=>{
+ const g=new Game()
+ assert.equal(g.takeAzurite(0),false)
+ g.start(17)
+ const vein=g.seams.find(s=>s.rare)
+ while(vein.hp>0)g.mine(vein)
+ assert.equal(g.takeAzurite(0),false)
+ g.returnHome()
+ assert.equal(g.p.crystal,1)
+ assert.ok(g.takeAzurite(0)&&g.takeCoal(1))
+ assert.equal(g.takeAzurite(1),false)
+ assert.equal(g.dropHand(0,'coal'),false)
+ assert.equal(g.dropHand(0,'forge'),false)
+ assert.equal(g.p.fuelReady,false)
+ assert.ok(g.dropHand(0,'floor')&&g.dropHand(1,'coal'))
+ assert.equal(g.takeAzurite(1),false)
+ assert.ok(g.takeAzurite(1,true))
+ assert.equal(g.takeAzurite(0,true),false)
+ assert.ok(g.dropHand(1,'azurite'))
+ assert.deepEqual([g.p.crystal,g.p.coal,g.azuriteOut],[1,3,0])
+})
+
+test('Two loose crystals bank exactly once and only bin stock pays for a recipe',()=>{
+ const g=new Game({rank:2,crystal:2,iron:5})
+ assert.ok(g.takeAzurite(0)&&g.takeAzurite(1))
+ assert.ok(g.releaseAzurite(0,'floor'))
+ assert.equal(g.takeIron(0),false)
+ assert.equal(g.p.iron,5)
+ const restored=new Game(structuredClone(g.p))
+ restored.tidyMaterials()
+ assert.equal(restored.p.crystal,2)
+ assert.equal(restored.azuriteOut,0)
+ assert.ok(g.releaseAzurite(1,'azurite'))
+ assert.ok(g.takeIron(0))
+ assert.deepEqual([g.p.iron,g.p.crystal,g.azuriteOut],[0,0,1])
+ assert.ok(g.returnIron(0)&&g.start(10))
+ assert.deepEqual([g.p.iron,g.p.crystal,g.azuriteOut],[5,2,0])
+})
+
+test('Both weapons persist loose, can change hands and only stow in free slots',()=>{
+ const g=new Game()
+ g.finishBlade()
+ assert.ok(g.drawGear(0,'sword')&&g.drawPick(1))
+ const sword={x:-1,y:.055,z:2,yaw:.5},pick={x:1,y:.055,z:2,yaw:-.5}
+ assert.equal(g.dropGear(0,{...sword,x:NaN}),false)
+ assert.ok(g.dropGear(0,sword)&&g.dropGear(1,pick))
+ assert.equal(g.dropGear(0,sword),false)
+ const saved=new Game(structuredClone(g.p))
+ assert.deepEqual(saved.p.gearDrop,{sword:{...sword,depth:0},pick:{...pick,depth:0}})
+ assert.ok(saved.drawPick(0)&&saved.drawGear(1,'sword'))
+ assert.deepEqual(saved.p.gearDrop,{sword:null,pick:null})
+ assert.ok(saved.stowPick(0,0))
+ assert.ok(saved.drawGear(0,'shield')&&saved.stowGear(0,'shield','hip1'))
+ assert.equal(saved.stowGear(1,'sword','hip1'),false)
+ assert.ok(saved.stowGear(1,'sword','hip0'))
+ assert.equal(saved.p.pickLoc,'shoulder0')
+})
+
+test('Loose gear stays recoverable on room changes, defeat and damaged saves',()=>{
+ const g=new Game()
+ g.finishBlade()
+ assert.ok(g.drawGear(1,'sword')&&g.drawPick(0))
+ for(const h of [0,1])assert.ok(g.dropGear(h,{x:-3,y:.055,z:2,yaw:.5}))
+ assert.ok(g.start(3))
+ for(const depth of [1,2,0]){
+  if(depth===2){for(const f of g.foes)f.hp=0;assert.ok(g.descend(g.choices()[0][2]))}
+  if(depth===0){g.hp=0;g.returnHome()}
+  assert.equal(g.p.gear.sword,'floor')
+  assert.equal(g.p.pickLoc,'floor')
+  assert.notEqual(g.p.gearDrop.pick.x,g.p.gearDrop.sword.x)
+  for(const d of Object.values(g.p.gearDrop)){
+   assert.equal(d.depth,depth)
+   assert.ok(d.z>3&&d.y<.1)
+  }
+ }
+ g.p.gearDrop={sword:null,pick:{x:1e12,z:0,y:0,yaw:0,depth:0}}
+ const recovered=new Game(g.p)
+ assert.ok(recovered.p.gearDrop.sword&&recovered.p.gearDrop.pick.x<1)
+ assert.ok(recovered.drawGear(0,'sword')&&recovered.drawPick(1))
+})

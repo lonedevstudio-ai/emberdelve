@@ -75,7 +75,7 @@ export function fresh(){
   // Stage 4: a new game seeds the bins — 3 iron in the ore bin (a first
   // blade's worth at rank 0) and 3 coal in the coal bin. After that the
   // bins only fill from what is mined and banked at the gate.
-  return {rank:0,iron:3,crystal:0,gold:0,coal:3,looseCoal:0,fuelReady:false,up:[0,0,0,0,0,0],tiers:{hammer:1,pick:1,tongs:1,bellows:1,stone:1},runs:0,wins:0,best:0,kills:0,stage:0,n:0,heat:0,alloy:false,blades:0,
+  return {rank:0,iron:3,crystal:0,gold:0,coal:3,looseCoal:0,looseAzurite:0,fuelReady:false,up:[0,0,0,0,0,0],tiers:{hammer:1,pick:1,tongs:1,bellows:1,stone:1},runs:0,wins:0,best:0,kills:0,stage:0,n:0,heat:0,alloy:false,blades:0,
   temp:0,cook:0,cookQ:.25,cookDone:false,quenchQ:0,grind:0,grindQ:.25,hot:0,cold:0,tot:0,grade:'',gradeDmg:0,swordRank:null,shelf:Array(SHELF_SIZE).fill(null),
   loc:'none',by:-1,hands:['',''],clamp:false,drop:[-2.28,.07,-1.55],
   // Stage 6: the physical backpack's 27 slots (null or a descriptor:
@@ -86,19 +86,9 @@ export function fresh(){
   // player has taught; the rest read POS_DEF below). posV bumps on
   // every teach/reset so main.js can cache the converted transforms.
   pack:Array(27).fill(null),order:null,ordersDone:0,stockBlades:[],forOrder:false,pos:{},posV:0,
-  // Stage 8: the carried loadout. gear.sword / gear.shield say where
-  // each weapon lives — 'hand0'/'hand1' (drawn), 'hip0'/'hip1'
-  // (stowed on a hip; the hips are interchangeable, either item on
-  // either side), the shield's 'stand' (its smithy stand) and, for
-  // the sword only, 'none': a new game has NO sword until the first
-  // blade is forged (grade '' already meant that; the loadout now
-  // agrees). gearHome remembers the hip each weapon returns to when
-  // a draw stows what the drawing hand held. pickLoc is the pick's
-  // place — 'shoulder0'/'shoulder1' (riding a shoulder slot) or a
-  // hand. packLoc/packBy are the backpack's carriage: 'hook'
-  // (hanging in the smithy), 'back' (worn) or 'held' (swung round
-  // in hand packBy). Nothing here is ever auto-moved by the gate:
-  // descending and returning change none of it (Stage 8's rule).
+  // Each piece has a single location. Floor coordinates belong to the
+  // current room. A transition keeps loose gear loose at the next entrance.
+  gearDrop:{sword:null,pick:null},
   gear:{sword:'none',shield:'stand'},gearHome:{sword:'hip1',shield:'hip0'},
   pickLoc:'shoulder1',packLoc:'hook',packBy:-1}
 }
@@ -252,7 +242,7 @@ export class Game{
       this.p.tiers={hammer:1+(u[1]||0),pick:1+(u[4]||0),tongs:1,bellows:1+(u[0]||0),stone:1+(u[3]||0)}
     }
     this.validateItems('load')
-    this.tidyCoal()
+    this.tidyMaterials()
     // Stage 7 (checker Pass 3, then Pass 1 restarted): hp is read
     // from maxHP only AFTER the load sweep has repaired the Mail
     // rank — never before it. The constructor once read it on its
@@ -301,6 +291,7 @@ export class Game{
       if(!this.won&&this.run.iron+this.p.iron<this.cost&&this.seams.some(s=>s.hp&&!s.rare))return 'Break an iron vein with your pick'
       return this.won?'Claim victory at the gate':'Take the gate to bank loot or descend'
     }
+    if(!this.p.stage&&this.p.crystal<this.needGem&&this.azuriteOut)return 'Return loose azurite to the blue bin to use it in your blade'
     if(!this.p.stage&&!this.stock)return this.p.iron<this.cost?(this.p.iron?'The ore bin holds '+this.p.iron+' of '+this.cost+' iron — mine more and bank it at the gate':'The ore bin is empty — enter the mine, and bank what you find at the gate'):'A blade of this rank needs azurite — the blue veins in the deep hold it'
     let n=this.p.stage,p=this.p
     if(n===1&&!p.coal&&!p.fuelReady&&this.coalOut)return 'Put your coal in the forge or return it to the coal bin'
@@ -320,12 +311,12 @@ export class Game{
     // is a smithy idea. The Stage 8 loadout (gear, pickLoc, the
     // pack's carriage) is NOT touched — you drop into the cave with
     // exactly what you are holding and wearing, by the user's rule.
-    this.tidyCoal()
+    this.tidyMaterials()
     this.p.hands=['',''];this.p.clamp=false;this.validateItems('start')
     this.run={seed,gold:0,iron:0,crystal:0,coal:0,kills:0,mods:[]};this.p.runs++
     this.hp=this.maxHP;this.enter(1);return true
   }
-  enter(d){this.floor=d;Object.assign(this,level(this.run.seed,d));this.p.best=Math.max(this.p.best,d);this.changed()}
+  enter(d){this.floor=d;Object.assign(this,level(this.run.seed,d));this.p.best=Math.max(this.p.best,d);this.reconcileDrops();this.changed()}
   choices(){
     const r=random(this.run.seed+this.floor*7919)
     return relics.filter(([,,key])=>!this.run[key]).map(v=>[r(),v]).sort((a,b)=>a[0]-b[0]).slice(0,3).map(a=>a[1])
@@ -447,7 +438,7 @@ export class Game{
   // (bare hand p.by), 'tongs' (clamped in the tongs one hand holds),
   // 'forge', 'anvil' or 'floor' (resting where it was set down, p.drop).
   // Each hand (0 = left, 1 = right) holds '', 'piece', 'hammer',
-  // 'coal' or 'tongs'. Every verb below is a state change, and every state change
+  // 'coal', 'azurite' or 'tongs'. Every verb below is a state change, and every state change
   // ends in validateItems — FORGEBOUND's rule: one shared check that
   // re-verifies the item registration and repairs it, never patched at
   // one site in isolation, and never run per frame.
@@ -612,8 +603,10 @@ export class Game{
     {const gd=p.grade==='Masterwork'?4:p.grade==='Rough'?-2:0
      if(p.gradeDmg!==gd){p.gradeDmg=gd;fix()}}
     if(typeof p.fuelReady!=='boolean'){p.fuelReady=false;fix()}
-    if(!Number.isInteger(p.looseCoal)||p.looseCoal<0||p.looseCoal>999){p.looseCoal=0;fix()}
-    for(let h=0;h<2;h++)if(!['','piece','hammer','tongs','coal'].includes(p.hands[h])){p.hands[h]='';fix()}
+    for(const key of ['looseCoal','looseAzurite']){
+      if(!Number.isInteger(p[key])||p[key]<0||p[key]>999){p[key]=0;fix()}
+    }
+    for(let h=0;h<2;h++)if(!['','piece','hammer','tongs','coal','azurite'].includes(p.hands[h])){p.hands[h]='';fix()}
     // Stray properties on the hands array are not hands: a bad index
     // (takeIron(-1) before the verb guards) wrote its claim to
     // p.hands[-1], an expando the index checks below then BELIEVED —
@@ -626,7 +619,7 @@ export class Game{
     // piece claim now, in one pass — never trust p.hands[p.by] to
     // vouch for a by that is not 0 or 1.
     if((p.loc==='hand'||p.loc==='tongs')&&p.by!==0&&p.by!==1){p.loc='floor';p.clamp=false;p.by=-1;if(p.hands[0]==='piece')p.hands[0]='';if(p.hands[1]==='piece')p.hands[1]='';fix()}
-    if(p.hands[0]&&p.hands[0]===p.hands[1]&&p.hands[0]!=='piece'&&p.hands[0]!=='coal'){p.hands[1]='';fix()} // one hammer, one tongs: never in both hands at once
+    if(p.hands[0]&&p.hands[0]===p.hands[1]&&['hammer','tongs'].includes(p.hands[0])){p.hands[1]='';fix()} // one hammer, one tongs: never in both hands at once
     if(!p.stage){ // no workpiece exists: nothing can be carrying it
       if(p.loc!=='none'||p.clamp||p.hands.includes('piece')){p.loc='none';p.clamp=false;p.by=-1;if(p.hands[0]==='piece')p.hands[0]='';if(p.hands[1]==='piece')p.hands[1]='';fix()}
     }else if(p.loc==='hand'){
@@ -741,8 +734,8 @@ export class Game{
     // when a blade is worn (grade '' ⇔ 'none'); the shield always
     // exists somewhere (a hand, a hip, or its stand); no hand and
     // no hip ever holds two things across ALL the systems (smithy
-    // hands, loadout hands, the pick); the pick is on a shoulder
-    // or in a hand; the pack is on its hook, on the back, or in a
+    // hands, loadout hands, the pick); the pick and sword can rest
+    // on the floor; the pack is on its hook, on the back, or in a
     // real hand. Repairs send a displaced weapon to its home hip
     // (the shield's last resort is its stand) and the pick to its
     // right shoulder — deterministic, and a no-op on any state the
@@ -751,11 +744,11 @@ export class Game{
       if(!p.gear||typeof p.gear!=='object'||Array.isArray(p.gear)){p.gear={sword:p.grade?'hip1':'none',shield:'stand'};fix()}
       if(!p.gearHome||typeof p.gearHome!=='object'||Array.isArray(p.gearHome)){p.gearHome={sword:'hip1',shield:'hip0'};fix()}
       for(let k of ['sword','shield'])if(!['hip0','hip1'].includes(p.gearHome[k])){p.gearHome[k]=k==='sword'?'hip1':'hip0';fix()}
-      if(!['none','hip0','hip1','hand0','hand1'].includes(p.gear.sword)){p.gear.sword=p.grade?'hip1':'none';fix()}
+      if(!['none','hip0','hip1','hand0','hand1','floor'].includes(p.gear.sword)){p.gear.sword=p.grade?'hip1':'none';fix()}
       if(!['stand','hip0','hip1','hand0','hand1'].includes(p.gear.shield)){p.gear.shield='stand';fix()}
       if(p.grade===''&&p.gear.sword!=='none'){p.gear.sword='none';fix()} // no blade forged yet: no sword anywhere
       if(p.grade!==''&&p.gear.sword==='none'){p.gear.sword='hip1';fix()} // a worn blade is always carried somewhere
-      if(!['shoulder0','shoulder1','hand0','hand1'].includes(p.pickLoc)){p.pickLoc='shoulder1';fix()}
+      if(!['shoulder0','shoulder1','hand0','hand1','floor'].includes(p.pickLoc)){p.pickLoc='shoulder1';fix()}
       const claims={}
       const claim=(slot,item)=>{if(!claims[slot]){claims[slot]=item;return true}return false}
       const freeHip=()=>claims['hip0']?'hip1':claims['hip1']?'hip0':p.gearHome.sword
@@ -776,6 +769,7 @@ export class Game{
       }
       if(p.pickLoc.startsWith('hand')&&claims[p.pickLoc]){p.pickLoc='shoulder1';fix()}
       if(!['hook','back','held'].includes(p.packLoc)){p.packLoc='hook';fix()}
+      if(this.reconcileDrops())fix()
       if(p.packLoc==='held'&&(p.packBy!==0&&p.packBy!==1)){p.packLoc='back';p.packBy=-1;fix()}
       if(p.packLoc!=='held'&&p.packBy!==-1){p.packBy=-1;fix()}
     }
@@ -784,21 +778,39 @@ export class Game{
   }
   // Keep the smithy's stock independent of mine loot. Out-of-bin pieces
   // reserve their space so shopping never prevents returning a held coal.
-  get coalOut(){return this.p.looseCoal+Number(this.p.hands[0]==='coal')+Number(this.p.hands[1]==='coal')}
-  tidyCoal(){
+  get coalOut(){return this.p.looseCoal+this.p.hands.filter(k=>k==='coal').length}
+  get azuriteOut(){return this.p.looseAzurite+this.p.hands.filter(k=>k==='azurite').length}
+  tidyMaterials(){
+    // Loose meshes belong to one room. Bank them exactly once when
+    // entering the mine, quitting, or reconstructing a saved smithy.
     const p=this.p
-    if(!this.coalOut)return
-    p.coal=Math.min(999,p.coal+this.coalOut);p.looseCoal=0
-    for(let h=0;h<2;h++)if(p.hands[h]==='coal')p.hands[h]=''
+    if(!this.coalOut&&!this.azuriteOut)return
+    p.coal=Math.min(999,p.coal+this.coalOut)
+    p.crystal=Math.min(999,p.crystal+this.azuriteOut)
+    p.looseCoal=p.looseAzurite=0
+    for(let h=0;h<2;h++)if(['coal','azurite'].includes(p.hands[h]))p.hands[h]=''
     this.changed()
   }
-  takeCoal(hand,fromFloor=false){
-    if(this.floor||!this.okHand(hand))return false
-    this.validateItems('take-coal')
-    const p=this.p,source=fromFloor?'looseCoal':'coal'
+  takeCoal(hand,fromFloor=false){return this.takeMaterial(hand,'coal',fromFloor)}
+  takeAzurite(hand,fromFloor=false){return this.takeMaterial(hand,'azurite',fromFloor)}
+  takeMaterial(hand,kind,fromFloor=false){
+    if(this.floor||!this.okHand(hand)||!['coal','azurite'].includes(kind))return false
+    this.validateItems()
+    const p=this.p,gem=kind==='azurite'
+    const source=fromFloor?(gem?'looseAzurite':'looseCoal'):(gem?'crystal':'coal')
     if(!this.loadoutFree(hand)){this.msg='Set down what you are holding first';return false}
-    if(!p[source]){this.msg='No coal here — mine iron veins or buy coal at the shop';return false}
-    p[source]--;p.hands[hand]='coal';this.changed();return true
+    if(!p[source]){
+      this.msg=gem?'Mine a blue vein and bank the azurite at the gate':'No coal here — mine iron veins or buy coal at the shop'
+      return false
+    }
+    p[source]--;p.hands[hand]=kind;this.changed();return true
+  }
+  releaseAzurite(hand,zone){
+    if(this.floor||!this.okHand(hand)||this.p.hands[hand]!=='azurite')return false
+    if(zone==='azurite'){this.p.crystal++;this.msg='Azurite returned to the bin'}
+    else if(zone==='floor'){this.p.looseAzurite++;this.msg='Azurite set down'}
+    else return false
+    this.p.hands[hand]='';this.changed();return true
   }
   releaseCoal(hand,zone){
     if(this.floor||!this.okHand(hand)||this.p.hands[hand]!=='coal')return false
@@ -831,6 +843,7 @@ export class Game{
     if(this.floor||p.stage||!this.loadoutFree(hand))return false
     if(!this.stock){
       if(p.iron<this.cost)this.msg=p.iron?'The ore bin holds only '+p.iron+' iron — a blade needs '+this.cost+'. Mine more and bank it at the gate':'The ore bin is EMPTY — mine iron in the caves and bank it at the gate to refill it'
+      else if(this.azuriteOut)this.msg='Return loose azurite to the blue bin to use it in your blade'
       else this.msg='This rank needs '+this.needGem+' azurite from its bin — the blue veins in the deep hold it'
       return false
     }
@@ -978,6 +991,7 @@ export class Game{
     const p=this.p,held=p.hands[hand]
     if(!held)return false
     if(held==='coal')return this.releaseCoal(hand,zone)
+    if(held==='azurite')return this.releaseAzurite(hand,zone)
     if(held==='piece'){
       // The same floor fallback as the tongs path below: a let-go always
       // sets the piece down somewhere legal. Without it, a refused
@@ -1157,7 +1171,8 @@ export class Game{
   // ---- Stage 8: the carried loadout --------------------------------------
   // Sword and shield ride the two interchangeable hips or a hand;
   // the shield's third home is its smithy stand. The pick rides a
-  // shoulder slot or a hand. The backpack hangs on its smithy hook,
+  // shoulder slot or a hand. Sword and pick can also rest on a surface.
+  // The backpack hangs on its smithy hook,
   // rides the back, or is held swung round in front. Every verb is
   // a state change and ends in validateItems, like every other.
   // Drawing into a busy hand stows what the hand holds first — the
@@ -1167,6 +1182,31 @@ export class Game{
   // things and nothing is ever duplicated or stranded.
   gearHand(hand){const p=this.p;return p.gear.sword==='hand'+hand?'sword':p.gear.shield==='hand'+hand?'shield':p.pickLoc==='hand'+hand?'pick':''}
   loadoutFree(hand){return this.p.packBy!==hand&&!this.p.hands[hand]&&!this.gearHand(hand)}
+  reconcileDrops(){
+    const p=this.p
+    let repaired=false
+    if(!p.gearDrop||typeof p.gearDrop!=='object'||Array.isArray(p.gearDrop)){p.gearDrop={};repaired=true}
+    for(const kind of ['sword','pick']){
+      const d=p.gearDrop[kind],pick=kind==='pick'
+      if((pick?p.pickLoc:p.gear.sword)!=='floor'){
+        if(d!==null){p.gearDrop[kind]=null;repaired=true}
+      }else if(!d||d.depth!==this.floor||![d.x,d.y,d.z,d.yaw].every(Number.isFinite)||
+          d.y<0||d.y>1.4||(this.floor?Math.hypot(d.x,d.z)>4.851:Math.abs(d.x)>4.761||Math.abs(d.z)>4.501)){
+        p.gearDrop[kind]={x:pick?.55:-.55,y:.055,z:3.5,yaw:Math.PI/2,depth:this.floor}
+        repaired=true
+      }
+    }
+    return repaired
+  }
+  dropGear(hand,point){
+    if(!this.okHand(hand)||!point||![point.x,point.y,point.z,point.yaw].every(Number.isFinite))return false
+    const kind=this.gearHand(hand)
+    if(kind==='pick')this.p.pickLoc='floor'
+    else if(kind==='sword')this.p.gear.sword='floor'
+    else return false
+    this.p.gearDrop[kind]={...point,depth:this.floor}
+    this.validateItems();this.changed();return true
+  }
   stowHeldHome(hand){
     const p=this.p,held=this.gearHand(hand)
     if(held==='pick'){p.pickLoc='shoulder'+(this.pickFrom??1);return true}
@@ -1191,7 +1231,7 @@ export class Game{
     if(this.floor||!this.okHand(hand)||!Number.isInteger(slot)||slot<0||slot>=SHELF_SIZE)return false
     this.validateItems()
     const p=this.p,b=p.shelf[slot]
-    if(!b||!this.loadoutFree(hand)||p.gear.sword.startsWith('hand'))return false
+    if(!b||!this.loadoutFree(hand)||p.gear.sword==='floor'||p.gear.sword.startsWith('hand'))return false
     // Exchange with the hip in one save. Never move the other hand.
     p.shelf[slot]=p.grade?{rank:this.swordRank,grade:p.grade}:null
     p.grade=b.grade;p.swordRank=b.rank;p.gear.sword='hand'+hand
@@ -1207,6 +1247,7 @@ export class Game{
     if(loc==='hand'+hand||loc==='hand'+(1-hand))return false // already in a hand — this one, or the other
     if(p.hands[hand]||p.packBy===hand)return false
     if(this.gearHand(hand))this.stowHeldHome(hand)
+    if(kind==='sword')p.gearDrop.sword=null
     p.gear[kind]='hand'+hand
     this.changed();this.validateItems('draw');return true
   }
@@ -1228,10 +1269,11 @@ export class Game{
     const p=this.p
     if(!this.okHand(hand))return false
     this.validateItems('draw-pick') // entry sweep, as in takeIron
-    if(!p.pickLoc.startsWith('shoulder'))return false // already in a hand
+    if(p.pickLoc.startsWith('hand'))return false // already in a hand
     if(p.hands[hand]||p.packBy===hand)return false
     if(this.gearHand(hand))this.stowHeldHome(hand)
-    this.pickFrom=+p.pickLoc.slice(-1)
+    if(p.pickLoc!=='floor')this.pickFrom=+p.pickLoc.slice(-1)
+    p.gearDrop.pick=null
     p.pickLoc='hand'+hand
     this.changed();this.validateItems('draw-pick');return true
   }
