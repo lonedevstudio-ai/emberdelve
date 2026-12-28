@@ -19,7 +19,7 @@ function setup(){
  const api={
   controls:()=>prefs,seated:()=>false,combat:()=>!!prefs.cave,
   mount(){},turned(){},gripState(){},aim(){},pick(){},clamped:()=>false,
-  holding:side=>held.has(side),
+  heldItem:side=>held.has(side)?'pick':'',
   grab(side){held.add(side);events.push('grab '+side)},
   release(side){held.delete(side);events.push('release '+side)},
   move(x,z){rig.position.x+=x;rig.position.z+=z},
@@ -27,7 +27,8 @@ function setup(){
   strike(){events.push('strike')}
  }
  const original=globalThis.document
- globalThis.document={createElement:()=>({getContext:()=>({})})}
+ const ctx={clearRect(){},strokeRect(){},fillRect(){},fillText(){},measureText:()=>({width:100})}
+ globalThis.document={createElement:()=>({getContext:()=>ctx})}
  let xr
  try{xr=makeXR({xr:manager},rig,scene,cam,api)}
  finally{if(original)globalThis.document=original;else delete globalThis.document}
@@ -36,7 +37,7 @@ function setup(){
  const tick=(n=1)=>{while(n-->0)xr.step(.02,{getViewerPose:()=>({transform})})}
  const key=(hand,button,down)=>{inputs[hand].gamepad.buttons[button].pressed=down;tick()}
  tick(31)
- return {tick,key,prefs,events,grips,rig,rays,head:()=>cam.getWorldPosition(new T.Vector3()),axes:inputs.map(i=>i.gamepad.axes)}
+ return {tick,key,prefs,events,grips,rig,rays,api,inputs,xr,scene,head:()=>cam.getWorldPosition(new T.Vector3()),axes:inputs.map(i=>i.gamepad.axes)}
 }
 for(const cave of [false,true])for(const indexHold of [false,true]){
  test('Independent holds, release and disconnect in '+(cave?'cave':'smithy')+' with '+(indexHold?'trigger':'grip'),()=>{
@@ -71,4 +72,79 @@ test('Turning pivots at the head and only physical motion causes a strike',()=>{
  assert.deepEqual(events,['grab right'])
  grips[1].position.x+=.1;tick()
  assert.deepEqual(events,['grab right','strike'])
+})
+
+test('Both hand layouts load the last coal first and put the backpack away last',()=>{
+ for(const indexHold of [true,false])for(const hand of [0,1]){
+  const {prefs,api,tick,key,inputs}=setup()
+  prefs.indexHold=indexHold
+  const button=indexHold?0:1
+  const sides=['left','right']
+  for(const pair of [['coal','piece'],['hammer','pack'],['loot','pack']]){
+   const items={[sides[hand]]:pair[0],[sides[1-hand]]:pair[1]}
+   prefs.cave=pair[0]==='loot'
+   key(0,button,true);key(1,button,true)
+   const releases=[]
+   api.heldItem=side=>items[side]
+   api.release=side=>{releases.push(items[side]);delete items[side]}
+   for(const input of inputs)input.gamepad.buttons[button].pressed=false
+   tick(2)
+   assert.deepEqual(releases,pair)
+  }
+ }
+})
+
+test('Drop velocity follows grip motion and ignores rig motion and tracking jumps',()=>{
+ const {grips,key,tick,api,axes}=setup()
+ const drops=[]
+ let holding=false
+ api.heldItem=side=>side==='left'&&holding?'piece':''
+ api.grab=()=>{holding=true}
+ api.release=(side,v)=>{holding=false;drops.push(v?.clone())}
+ key(0,1,true)
+ for(let i=0;i<10;i++){grips[0].position.x+=.02;tick()}
+ grips[0].position.x+=.02;key(0,1,false)
+ assert.ok(Math.abs(drops[0].x-1)<.01)
+ key(0,1,true);axes[0][3]=-1;axes[1][2]=1;key(1,3,true);tick(48)
+ key(0,1,false)
+ assert.ok(drops[1].length()<.001)
+ key(0,1,true);grips[0].position.z+=1.2;key(0,1,false)
+ assert.equal(drops[2].length(),0)
+})
+
+test('Pause defers a release and keeps the other hand occupied in both rooms',()=>{
+ for(const cave of [true,false])for(const indexHold of [true,false]){
+  const {prefs,key,tick,xr,events,api,grips}=setup()
+  Object.assign(prefs,{cave,indexHold})
+  const button=indexHold?0:1
+  api.pause=()=>xr.setMenu({title:'Pause',kicker:'Game',text:'Paused',items:[{label:'Resume'}]})
+  api.close=()=>xr.setMenu(null)
+  key(0,button,true);key(1,button,true)
+  key(0,5,true);key(0,5,false);tick(2)
+  grips[1].position.x+=.09
+  key(1,button,false);tick(10)
+  assert.deepEqual(events,['grab left','grab right'])
+  key(1,5,true);key(1,5,false);tick(5)
+  assert.deepEqual(events,['grab left','grab right','release right'])
+  key(0,button,false)
+  assert.equal(events.at(-1),'release left')
+ }
+})
+
+test('The left pointer can hover before pressing, and the other trigger cannot click for it',()=>{
+ const {xr,rays,tick,key,scene}=setup()
+ let selected=0
+ xr.setMenu({title:'Pause',kicker:'Game',text:'Paused',items:[{label:'Resume',fn:()=>selected++}]})
+ const panel=scene.children.find(o=>o.ctx)
+ const beam=scene.children.find(o=>o.geometry?.type==='CylinderGeometry')
+ rays[1].rotation.y=Math.PI
+ rays[0].position.set(.7,1.67,-.38)
+ const target=panel.localToWorld(new T.Vector3(0,.29,0))
+ rays[0].quaternion.setFromUnitVectors(new T.Vector3(0,0,-1),target.sub(rays[0].getWorldPosition(new T.Vector3())).normalize())
+ tick(16)
+ assert.ok(beam.visible)
+ key(1,0,true);key(1,0,false)
+ assert.equal(selected,0)
+ key(0,0,true)
+ assert.equal(selected,1)
 })

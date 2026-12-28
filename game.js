@@ -125,6 +125,34 @@ export const GRADE_RANK={Rough:0,Fine:1,Masterwork:2}
 // scores. Bands mirror FORGEBOUND: cook and grind are perfect in the 70–80
 // green, poor outside it, and 100 ruins the piece (scrap / a broken blade).
 export const GREEN=[70,80],HOT_ENOUGH=28,QUENCH_BAND=[45,70]
+export const CAVE_ENTRY_Z=4.43
+
+// Enemies and ore use the same seeded path. Separate any shared cells
+// before building models and lights, without drawing more random numbers.
+function clearSpawns(seams,foes){
+ const placed=[]
+ for(const obj of [...seams,...foes]){
+  const ore=obj.type==='ore',radius=ore?.79:obj.boss?.72:.56
+  const clear=(x,z)=>Math.hypot(x,z)<=4.4&&
+   Math.hypot(x,z-CAVE_ENTRY_Z)>=(ore?1.6:2.2)&&
+   placed.every(p=>Math.hypot(x-p.x,z-p.z)>=radius+p.radius)
+  if(!clear(obj.x,obj.z)){
+   // Search outwards from the intended position. The small rings
+   // preserve the path even if the walk visited very few cells.
+   let found=false
+   for(let ring=1;ring<=36&&!found;ring++){
+    const count=ring*6
+    for(let i=0;i<count;i++){
+     const a=i*2*Math.PI/count
+     const x=obj.x+.25*ring*Math.cos(a),z=obj.z+.25*ring*Math.sin(a)
+     if(clear(x,z)){obj.x=x;obj.z=z;found=true;break}
+    }
+   }
+  }
+  placed.push({x:obj.x,z:obj.z,radius})
+ }
+}
+
 export function level(seed,floor){
   const rand=random(seed+floor*7331)
   const foes=[],seams=[]
@@ -176,6 +204,7 @@ export function level(seed,floor){
     const far=[...cells].reverse()
     seams.forEach((s,i)=>{const c=spot(far,i,seams.length);s.x=c[0]*1.05+(wr()-.5)*.3;s.z=c[1]*1.05+(wr()-.5)*.3})
   }
+  clearSpawns(seams,foes)
   return {foes,seams}
 }
 export class Game{
@@ -1365,7 +1394,7 @@ export class Game{
     if(!d||d.k==='blade')return false // blades come out through packRetrieveBlade — they are stock, not hand items
     if(d.k==='ore'||d.k==='coal')return false // Stage 8: cave loot comes out through packRetrieveLoot — it is not the workpiece
     if(d.k==='hammer'||d.k==='tongs'){
-      if(p.hands[hand])return false
+      if(!this.loadoutFree(hand))return false
       p.pack[slot]=null;p.hands[hand]=d.k
       this.changed();this.validateItems('pack-retrieve');return true
     }
@@ -1377,7 +1406,7 @@ export class Game{
       if(p.hands[hand]!=='tongs'||p.clamp){this.msg='Too hot to take out bare-handed — hold the tongs and take it out into them';return false}
       p.pack[slot]=null;p.loc='tongs';p.clamp=true;p.by=hand
     }else{
-      if(p.hands[hand])return false
+      if(!this.loadoutFree(hand))return false
       p.pack[slot]=null;p.loc='hand';p.by=hand;p.hands[hand]='piece'
     }
     this.changed();this.validateItems('pack-retrieve');return true

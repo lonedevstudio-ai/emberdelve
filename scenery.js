@@ -127,8 +127,13 @@ export function cavern(w,s,game){
   s.cyl(j*1.78,1.15,-5.39,.072,.78,iron)
  }
  let side=r()>.5?1:-1
- crate(s,side*3.1,0,-4.23,.96);crate(s,side*3.29,.96,-4.27,.68)
- barrel(s,side*2.35,-4.11);barrel(s,-side*3.68,1.24)
+ // Keep the decorative props out of the seeded spawn positions.
+ const clear=(x,z)=>[...game.foes,...game.seams].every(o=>Math.hypot(o.x-x,o.z-z)>1.34)
+ if(clear(side*3.1,-4.23)){
+  crate(s,side*3.1,0,-4.23,.96);crate(s,side*3.29,.96,-4.27,.68)
+ }
+ if(clear(side*2.35,-4.11))barrel(s,side*2.35,-4.11)
+ if(clear(-side*3.68,1.24))barrel(s,-side*3.68,1.24)
  for(let i=0;i<17;i++){
   const x=r()*9-4.5,z=r()*7-4.5
   if(Math.abs(x)<1.8||Math.abs(x)<3&&z>0)continue

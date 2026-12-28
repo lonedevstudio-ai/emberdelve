@@ -17,8 +17,27 @@ export function makeXR(renderer,rig,scene,cam,api){
  const cursor=new T.Mesh(new T.SphereGeometry(.009,8,6),new T.MeshBasicMaterial({color:0xffcd73,depthTest:false,fog:false}))
  cursor.renderOrder=41;cursor.visible=false;scene.add(cursor)
  const hands={},upAxis=V(0,1,0),priorYaw=[0,0]
+ const velocitySample=V(),worldVelocity=V()
+ // Grip positions are local to the player rig. Measuring here excludes
+ // virtual turns, walking and crouch. Reset across gaps in real tracking.
+ function resetMotion(){
+  for(const rec of Object.values(hands))rec.sampled=false
+ }
+ function sampleMotion(rec,dt){
+  if(!rec)return
+  const pos=rec.grip.position,tracked=rec.grip.visible&&dt>.002&&dt<.055
+  if(tracked&&rec.sampled){
+   velocitySample.subVectors(pos,rec.previous).multiplyScalar(1/dt)
+   if(velocitySample.lengthSq()<64)rec.velocity.lerp(velocitySample,1-Math.exp(-dt*36))
+   else rec.velocity.set(0,0,0)
+  }else rec.velocity.set(0,0,0)
+  rec.previous.copy(pos);rec.sampled=tracked
+ }
+ function releaseVelocity(rec){
+  return rec?.sampled?worldVelocity.copy(rec.velocity).applyQuaternion(rig.quaternion):null
+ }
  let sprint=false,crouched=false,standingY=0,lowered=0
- let offCentre=0,settle=0
+ let offCentre=0,settle=0,menuHand=1
  const menuDir=V(),flatLook=V(),offset=V()
  let ready=false,bounds=[],hover=-1,menu=null,snap=false,cool=0,menuGrace=0
  // Stage 8: swing tracking is per hand now — the sword or pick can
@@ -37,22 +56,23 @@ export function makeXR(renderer,rig,scene,cam,api){
  for(let i=0;i<2;i++){
   const obj=xr.getController(i),grip=xr.getControllerGrip(i)
   rig.add(obj,grip)
-  const rec={obj,grip,keys:[],input:null}
+  const rec={obj,grip,keys:[],input:null,previous:V(),velocity:V(),sampled:false}
 
   obj.addEventListener('connected',e=>{
    let hand=e.data.handedness
    if(hand!=='left'&&hand!=='right')return
-   hands[hand]=rec;rec.input=e.data;rec.keys=[];api.mount(hand,grip)
+   hands[hand]=rec;rec.input=e.data;rec.keys=[];rec.sampled=false;api.mount(hand,grip)
   })
   obj.addEventListener('disconnected',()=>{
-   if(rec.input)delete hands[rec.input.handedness];rec.input=null
+   if(rec.input&&hands[rec.input.handedness]===rec)delete hands[rec.input.handedness]
+   rec.input=null;rec.sampled=false
   })
  }
  xr.addEventListener('sessionstart',()=>{
    xr.setFoveation(.5);reset();snap=false
    const session=xr.getSession()
    const space=xr.getReferenceSpace()
-   const reanchor=()=>{if(menu)offCentre=1}
+   const reanchor=()=>{resetMotion();prevs[0]=prevs[1]=null;if(menu)offCentre=1}
    space?.addEventListener('reset',reanchor)
    session.addEventListener('end',()=>space?.removeEventListener('reset',reanchor),{once:true})
    session.addEventListener('visibilitychange',()=>{
@@ -65,7 +85,7 @@ export function makeXR(renderer,rig,scene,cam,api){
    menu=null;api.end()
  })
  function setMenu(v){
-  sprint=false;menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
+  resetMotion();sprint=false;menu=v;hover=-1;menuGrace=.22;offCentre=0;modal.visible=false
   if(!v)return
   paint()
   if(ready)anchorMenu()
@@ -148,14 +168,14 @@ export function makeXR(renderer,rig,scene,cam,api){
   rig.updateMatrixWorld()
  }
  function reset(){
-  sprint=crouched=snap=false;lowered=standingY=0
+  resetMotion();sprint=crouched=snap=false;lowered=standingY=0
   ready=false;modal.visible=false;settle=0;offCentre=0;prevs[0]=prevs[1]=null;cool=.55
  }
  function step(dt,frame){
   if(!frame)return false
   // Read the current centre pose without applying any camera shake or artificial tilt.
   const pose=frame.getViewerPose(xr.getReferenceSpace())
-  if(!pose){settle=0;prevs[0]=prevs[1]=null;return false}
+  if(!pose){resetMotion();settle=0;prevs[0]=prevs[1]=null;return false}
   const pt=pose.transform.position,rt=pose.transform.orientation
   cam.position.set(pt.x,pt.y,pt.z);cam.quaternion.set(rt.x,rt.y,rt.z,rt.w)
   if(!ready){
@@ -180,10 +200,10 @@ export function makeXR(renderer,rig,scene,cam,api){
   api.gripState('left',!!a.button[hold]);api.gripState('right',!!b.button[hold])
   if(pausePressed){
    prevs[0]=prevs[1]=null
-   if(menu)api.close();else api.pause()
+   if(menu)api.close()
+   else{menuHand=b.edge[5]?1:0;api.pause()}
    return
   }
-  point(a.edge[0]&&!b.edge[0]?l:r||l)
   if(menu){
    // Stay world-locked for aiming. Recover after a tracking jump or
    // sustained turn away, without making the pointer chase every nod.
@@ -195,7 +215,17 @@ export function makeXR(renderer,rig,scene,cam,api){
    if(!modal.visible||offCentre>=.4)anchorMenu()
    else offCentre=lost?offCentre+dt:0
    if(!modal.visible)return
-   const p=ray.intersectObject(modal)[0]
+   // Show the pointer before the player squeezes. Only a press from
+   // the hand actually aiming at a button may activate it.
+   const selecting=b.edge[0]||a.edge[0]
+   if(selecting)menuHand=b.edge[0]?1:0
+   const primary=menuHand?r:l,other=menuHand?l:r
+   point(primary)
+   let p=primary?.obj.visible?ray.intersectObject(modal)[0]:null
+   if(!p&&!selecting&&other?.obj.visible){
+    point(other);p=ray.intersectObject(modal)[0]
+    if(p)menuHand=1-menuHand
+   }
    let h=-1
    if(p){
     let y=1024*(1-p.uv.y)
@@ -203,7 +233,7 @@ export function makeXR(renderer,rig,scene,cam,api){
     cursor.position.copy(p.point);cursor.visible=true;cursor.scale.setScalar(1.5);laser(p.point)
    }
    if(hover!==h){hover=h;paint()}
-   if((b.edge[0]||a.edge[0])&&hover>=0&&!menu.items[hover].disabled&&menuGrace<=0){
+   if(selecting&&hover>=0&&!menu.items[hover].disabled&&menuGrace<=0){
     let item=menu.items[hover];pulse(b.edge[0]?'right':'left',.3,27);item.fn()
    }
    prevs[0]=prevs[1]=null;return
@@ -236,14 +266,21 @@ export function makeXR(renderer,rig,scene,cam,api){
   // Reconcile holds from actual button state, including releases during
   // pause, a disconnected controller, and legacy saves with gear drawn.
   const smithy=!api.combat()
-  for(const [input,side] of [[a,'left'],[b,'right']]){
-   if(!input.button[hold]&&api.holding(side))api.release(side)
+  // A pair of releases belongs to one frame. Supply fuel before loading
+  // ore and store an item before putting the backpack away, in either hand.
+  sampleMotion(l,dt);sampleMotion(r,dt)
+  const leftItem=api.heldItem('left'),rightItem=api.heldItem('right')
+  const rightFirst=leftItem==='pack'||rightItem==='coal'
+  for(let i=0;i<2;i++){
+   const right=rightFirst?i===0:i===1
+   const side=right?'right':'left',input=right?b:a,item=right?rightItem:leftItem
+   if(!input.button[hold]&&item)api.release(side,releaseVelocity(right?r:l))
    if(menu)return
-   if(smithy&&!input.button[action]&&api.clamped(side))api.trigger(side,false)
+   if(smithy&&item==='tongs'&&!input.button[action]&&api.clamped(side))api.trigger(side,false,releaseVelocity(right?r:l))
    if(menu)return
   }
   for(const [input,side] of [[a,'left'],[b,'right']]){
-   if(input.edge[hold]&&hands[side]?.grip.visible&&!api.holding(side))api.grab(side)
+   if(input.edge[hold]&&hands[side]?.grip.visible&&!api.heldItem(side))api.grab(side)
    if(menu)return
   }
   point(r||l)

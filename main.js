@@ -1,5 +1,5 @@
 import * as T from './three.module.min.js'
-import {Game,zones,supplies,ladders,ladderBlurb,TONGS_REACH,POS_KEYS,POS_LABEL} from './game.js'
+import {Game,CAVE_ENTRY_Z,zones,supplies,ladders,ladderBlurb,HAMMER_SCALE,TONGS_REACH,POS_KEYS,POS_LABEL} from './game.js'
 import {readSlot,writeSlot,readMeta,writeMeta,setSlotName,slotName,slotSummary,mostRecent,migrateLegacy,confirmTap,LEGACY_KEY} from './slots.js'
 import {listen,fx} from './sound.js'
 import {group,V,clamp,dispose} from './draw.js'
@@ -9,7 +9,7 @@ import {makeArms,blockTest} from './arms.js'
 import {Software} from './software.js'
 import {swordSlots} from './scenery.js'
 import {makeXR} from './vr.js'
-import {falling,advanceFall,supportHeight} from './physics.js'
+import {releaseBody,advanceFall,canStand} from './physics.js'
 const $=s=>document.getElementById(s)
 const pi=Math.PI,el=$('world'),touch=matchMedia('(pointer: coarse)').matches
 // Stage 6: three save slots (slots.js holds the rules; this is the
@@ -61,22 +61,10 @@ let grips={},itemTargets=[],toolRest=null,grindCd=0,dipCd=0,hotCd=0,piecePrev=V(
 // latch (a full push down is one pump; the handle must come back up
 // before the next). pumpT drives the flat click's squeeze animation.
 let bellowsHand=-1,bellowsGrabY=0,bellowsLatch=false,pumpT=-1
-// Stage 6: the physical backpack's runtime state (the pack's
-// CONTENTS live in game.js; this is only the presentation): which
-// hand holds the pack up (a fixture state like the bellows — the
-// pack is furniture, not a game.js hand item), which slot the free
-// hand's item is hovering over, and the page-arrow touch latch.
-let packHeldBy=-1,packHover=-1,arrowLatch=0
-// Stage 8: the pack itself is built once (world.js's buildPack) and
-// posed by posePack — on its smithy hook, on the player's back, or
-// held — wherever the player is. packFrom remembers where a held
-// pack came from, so a menu opening can put it back there.
-let pack=null,packFrom='hook'
-// Stage 8: the player's arms (Stillwatch arms + gloves on an
-// invisible carry frame), the carried gear as world items (sword,
-// shield, pick — posed each frame at a hand, a hip, a shoulder, the
-// shield stand), the cave's loose lumps, and the VR grip buttons'
-// held state (vr.js reports it; the gloves clench on it).
+// The backpack stays in its hand through pause. Arrow touches are
+// latched so holding a finger on the button only advances one page.
+let packHeldBy=-1,arrowLatch=0,pack=null
+// World items follow the VR grip poses or the flat hand anchors.
 let armsRig=null,gearSword=null,gearShield=null,gearPick=null,gearKey=null,lumps=[],vrGrip=[false,false],shieldRaiseT=-9,shieldWasRaised=false
 const headProxy={position:V(),quaternion:new T.Quaternion()},gripProxy=[{position:V(),quaternion:new T.Quaternion()},{position:V(),quaternion:new T.Quaternion()}]
 const HOOK_P=V(-2.9,.59,3.4),STAND_P=V(-4.55,1.05,-1.2)
@@ -222,24 +210,53 @@ function packLabel(d){
  return d.k==='hammer'?'Forge hammer':'Tongs'
 }
 function packMenu(){
- const items=[]
- // Stage 8: the pack's carriage, on a screen — the same player-
- // driven choice VR makes by hand. Nothing wears or hangs the
- // pack automatically, here or at the gate.
- if(g.p.packLoc==='hook')items.push(option('Take the backpack down and wear it',()=>{if(g.takePack(0)&&g.wearPack()){fx('guard',.2)}packMenu()},false,'It hangs on its hook in the south-west until you take it'))
- else if(g.p.packLoc==='back')items.push(option('Hang the backpack back up',()=>{const h=g.packSideOk(0)?0:1;if(g.swingPack(h)&&g.hangPack()){fx('guard',-.2)}packMenu()},false,'Back on its hook — what is in it stays in it'))
- const free=g.packFree()
- if(g.carrier()===0||g.p.hands[0]==='hammer'||g.p.hands[0]==='tongs')items.push(option('Store what your hand holds',()=>{const s=free;if(s>=0&&g.packStore(0,s)){fx('loot');packMenu()}else packMenu()},true,free<0?'The pack is full — all 27 slots taken':'Into slot '+(free+1)+' (page '+(Math.floor(free/9)+1)+')'))
- if(g.p.stockBlades.length&&free>=0)items.push(option('Store a ready blade',()=>{if(g.packStoreBlade(free)){fx('loot');packMenu()}else packMenu()},false,g.p.stockBlades.length+' ready — the most recent goes in'))
- g.p.pack.forEach((d,i)=>{if(d)items.push(option('Slot '+(i+1)+' · '+packLabel(d),()=>{
-   const ok=d.k==='blade'?g.packRetrieveBlade(i):g.packRetrieve(0,i)
-   if(ok){fx('guard',.3);if(room){unstowVisual(d.k);syncPackVisuals()}}
-   else if(g.msg){notify(g.msg,2);g.msg=''}
+ const items=[],free=g.packFree()
+ const freeHand=[0,1].find(h=>!heldItem(h))
+ const busy=freeHand===undefined
+ if(g.p.packLoc==='hook'){
+  items.push(option('Take the backpack down and wear it',()=>{
+   if(g.takePack(freeHand)&&g.wearPack())fx('guard',.2)
    packMenu()
- },false,'Page '+(Math.floor(i/9)+1)+' — tap to take it out'))})
- if(!items.length)items.push(option('The pack is empty',hideMenu,false,'Store tools, the workpiece, or ready blades — 27 slots over 3 pages'))
+  },false,busy?'Free a hand first':'On its hook in the south-west','',busy))
+ }else if(g.p.packLoc==='back'){
+  items.push(option('Hang the backpack back up',()=>{
+   if(g.swingPack(freeHand,g.packSideOk(0)?0:1)&&g.hangPack())fx('guard',-.2)
+   packMenu()
+  },false,busy?'Free a hand first':'Everything stored stays in the pack','',busy))
+ }
+ for(const h of [0,1]){
+  const kind=g.carrier()===h?'piece':g.p.hands[h]
+  if(!['piece','hammer','tongs'].includes(kind))continue
+  const label=vr?'Store '+packLabel({k:kind})+' · '+(h?'right':'left'):'Store what your hand holds'
+  items.push(option(label,()=>{
+   if(g.packStore(h,free)){fx('loot');syncPackVisuals();equip()}
+   packMenu()
+  },true,free<0?'All 27 slots are full':'Into slot '+(free+1)+' (page '+(Math.floor(free/9)+1)+')','',free<0))
+ }
+ if(g.p.stockBlades.length&&free>=0)items.push(option('Store a ready blade',()=>{
+  if(g.packStoreBlade(free)){fx('loot');syncPackVisuals()}
+  packMenu()
+ },false,g.p.stockBlades.length+' ready — the most recent goes in'))
+ g.p.pack.forEach((d,i)=>{
+  if(!d)return
+  const hot=d.k==='piece'&&g.pieceHot
+  const h=hot?g.handOf('tongs'):vr?freeHand:0
+  const blocked=d.k!=='blade'&&(hot?h<0:h===undefined||!g.loadoutFree(h))
+  const desc=blocked?(hot?'Hold the tongs first':'Free a hand first'):'Page '+(Math.floor(i/9)+1)+' — tap to take it out'
+  items.push(option('Slot '+(i+1)+' · '+packLabel(d),()=>{
+   if(d.k==='blade'?g.packRetrieveBlade(i):g.packRetrieve(h,i)){
+    fx('guard',.3);unstowVisual(d.k);syncPackVisuals();equip()
+   }
+   packMenu()
+  },false,desc,'',blocked))
+ })
  items.push(option('Back',hideMenu,true))
- showMenu('Backpack   ·   '+g.p.pack.filter(Boolean).length+' / 27 slots','Your backpack',g.p.packLoc==='back'?'On your back — it goes down the mine with you, and what you mine goes into it by hand.':'On its hook in the smithy — wear it before you descend if you want it down there.',items)
+ const text={
+  held:'In your hand — release it to wear it, or release it at the hook to hang it up.',
+  back:'On your back — it goes down the mine with you. Store what you mine by hand.',
+  hook:'On its hook in the smithy — wear it before you descend to take it with you.'
+ }
+ showMenu('Backpack   ·   '+g.p.pack.filter(Boolean).length+' / 27 slots','Your backpack',text[g.p.packLoc],items)
 }
 // ---- Stage 6: Set Item Positions ------------------------------------------
 // Arm a pairing here, then grab the item the way you want to hold
@@ -405,11 +422,11 @@ function init(){
    toolHeld:side=>['piece','tongs'].includes(handKind(side==='left'?0:1)),seated:()=>prefs.seated,pause,close:back,move,switchTool,
    controls:()=>prefs,turned:angle=>armsRig?.turn(angle),
    pick:targetRay,aim:o=>selected=o,act:o=>use(o||focus()),
-   holding:side=>holding(side==='left'?0:1),
+   heldItem:side=>heldItem(side==='left'?0:1),
    clamped:side=>g.p.clamp&&g.p.hands[side==='left'?0:1]==='tongs',
    grab:side=>(g.floor?caveGrip:grabWith)(side==='left'?0:1),
-   release:side=>(g.floor?caveRelease:releaseWith)(side==='left'?0:1),
-   trigger:(side,down)=>triggerWith(side==='left'?0:1,down),
+   release:(side,velocity)=>(g.floor?caveRelease:releaseWith)(side==='left'?0:1,velocity),
+   trigger:(side,down,velocity)=>triggerWith(side==='left'?0:1,down,velocity),
    gripState:(side,down)=>{vrGrip[side==='left'?0:1]=down},
    packHeld:()=>packHeldBy>=0,swingArms,strike:swingContact,
    combat:()=>!!g.floor,
@@ -443,7 +460,7 @@ function detect(){
  }).catch(()=>{xrSupported=false})
 }
 function vrHelp(detail){
- showMenu('Meta Quest 3','Enter VR',detail||'Open this private game in the browser on your Quest 3 and sign in with the same account. Select Enter VR and allow the immersive session. Use both Touch controllers.',
+ showMenu('Meta Quest 3','Enter VR',detail||'Open Emberdelve in the browser on your Quest 3. Select Enter VR and allow the immersive session. Use both Touch controllers.',
  [option('Play on this screen',()=>start(false),true),option('View Quest controls',()=>guide(1)),option('Back',hideMenu)])
 }
 async function start(immersive){
@@ -479,7 +496,7 @@ function changeRoom(){
  packSmithyMini={};posCacheV=-1
  room?.free();room=build(scene,g)
  yaw=0;pitch=g.floor?-.139:-.176
- rig.position.set(0,0,g.floor?4.43:4.12);rig.rotation.set(0,0,0)
+ rig.position.set(0,0,g.floor?CAVE_ENTRY_Z:4.12);rig.rotation.set(0,0,0)
  if(vr)xr.reset()
  else{cam.position.set(0,1.62,0);cam.rotation.set(pitch,0,0)}
  capture();idle=true;selected=null;noticeTime=0;stat('toast','')
@@ -495,7 +512,7 @@ function changeRoom(){
  // belong to the cave room that made them and are gone with it.
  for(let L of lumps)dispose(L.grp)
  lumps=[]
- packHeldBy=-1;packHover=-1;arrowLatch=0
+ packHeldBy=-1;pack.packHover=-1;arrowLatch=0
  if(g.p.packLoc==='held'){g.p.packLoc='back';g.p.packBy=-1;g.validateItems()}
  ensureGear();syncPackVisuals() // stored items take their slots — the smithy items of the new room at home, the loot and riding minis in the cave
  if(!g.floor)g.ensureOrder() // the order board always has an order pinned when the smithy stands
@@ -507,8 +524,10 @@ function changeRoom(){
  stat('help',touch?'Drag to look  ·  Tap to interact':'WASD  Move     ·     Drag  Look     ·     Click  Use     ·     Q  Pick     ·     Tool button  Sword')
  fx(g.floor?'down':'fire');last=0
 }
-function holding(h){
- return !!handKind(h)||packHeldBy===h||bellowsHand===h||lumpInHand(h)>=0
+function heldItem(h){
+ if(packHeldBy===h)return 'pack'
+ if(bellowsHand===h)return 'bellows'
+ return handKind(h)||(lumpInHand(h)>=0?'loot':'')
 }
 function handKind(h){
  // What a hand holds, across every system: a smithy item, or a
@@ -625,21 +644,16 @@ function actionName(o){
  }
  return o.name
 }
-function valid(pt){
- if(g.floor?Math.hypot(pt.x,pt.z)>4.94:Math.abs(pt.x)>4.76||Math.abs(pt.z)>4.5)return false
- for(let o of room.targets){
-  if(o.hp===0)continue
-  if(Math.hypot(pt.x-o.x,pt.z-o.z)<(o.type==='foe'?.58:o.type==='forge'?.979:o.type==='shop'?.923:o.type==='bellows'?.42:.69))return false
- }
- return true
-}
 function move(x,z){
  if(x===0&&z===0)return
  idle=false;capture()
- let to=V(eye.x+x,0,eye.z+z)
- if(valid(to)){rig.position.x+=x;rig.position.z+=z}
- else if(valid(V(to.x,0,eye.z)))rig.position.x+=x
- else if(valid(V(eye.x,0,to.z)))rig.position.z+=z
+ const tx=eye.x+x,tz=eye.z+z
+ if(!canStand(tx,tz,room.targets,g.floor,eye)){
+  if(x&&canStand(tx,eye.z,room.targets,g.floor,eye))z=0
+  else if(z&&canStand(eye.x,tz,room.targets,g.floor,eye))x=0
+  else return
+ }
+ rig.position.x+=x;rig.position.z+=z
  step+=Math.hypot(x,z)
  if(step>.83){step=0;fx('step')}
 }
@@ -648,7 +662,7 @@ function approach(o,reach){
  for(let i=0;i<24;i++){
   let ang=a+(i%2?-1:1)*Math.ceil(i/2)*pi/12
   let to=V(o.x+Math.sin(ang)*reach,0,o.z+Math.cos(ang)*reach)
-  if(valid(to))return to
+  if(canStand(to.x,to.z,room.targets,g.floor))return to
  }
  return V(0,0,0)
 }
@@ -760,12 +774,12 @@ function getCoal(h,loose=null){
  L.fall=null;L.heldBy=h;fx('guard',.3);buzz(.34,38,h?'right':'left');afterSmith()
  notify('Coal in hand — return it to the coal bin or fuel the forge')
 }
-function putCoal(h,zone,pos){
+function putCoal(h,zone,pos,velocity){
  const i=lumpInHand(h)
  if(i<0||!g.releaseCoal(h,zone))return
  const L=lumps[i]
  if(zone==='floor'){
-  dropLump(L,pos)
+  dropLump(L,pos,velocity)
  }else{dispose(L.grp);lumps.splice(i,1)}
  fx(zone==='forge'?'fire':'guard');afterSmith()
 }
@@ -782,8 +796,8 @@ function depositAtBin(h){
 const slotP={position:V(),quaternion:new T.Quaternion()}
 // The shoulder radii overlap. Resolve by actual distance instead of
 // letting the left side swallow a reach directly over the right.
-function nearestSlot(pos,zone){
- let best,limit=Infinity
+function nearestSlot(pos,zone,limit=Infinity){
+ let best
  for(const name of ['hip0','hip1','shoulder0','shoulder1']){
   const hip=name.startsWith('hip')
   if(zone&&!name.startsWith(zone))continue
@@ -819,14 +833,14 @@ function releaseGear(h){
  }
  fx('guard',-.2,.5);equip();return true
 }
-function loadoutGrip(h){
+function loadoutGrip(h,worldDistance){
  const pos=handGroup(h).getWorldPosition(tv1)
  const slot=shelfNear(pos)
  if(slot>=0&&g.p.shelf[slot]){
   if(g.takeSword(h,slot)){fx('guard',.35);buzz(.4,40,h?'right':'left');equip()}
   return true
  }
- const nearest=nearestSlot(pos)
+ const nearest=nearestSlot(pos,null,worldDistance)
  if(nearest?.startsWith('hip')){
   const there=g.p.gear.sword===nearest?'sword':'shield'
   if(there&&g.drawGear(h,there)){fx('guard',.35);buzz(.4,40,h?'right':'left');notify((there==='sword'?g.blade:'Shield')+' in hand',.9);equip();return true}
@@ -842,16 +856,16 @@ function loadoutGrip(h){
   }
   // The pack, worked from this shoulder — game.js checks the
   // allocation (a tool stowed on this side refuses the swing).
-  if(g.p.packLoc==='back'&&packHeldBy<0&&g.swingPack(h,s)){packHeldBy=h;packFrom='back';fx('guard',.2);notify('Backpack swung round — hover an item over a slot and let go to store it; grip a filled slot to take it out',2.4);return true}
+  if(g.p.packLoc==='back'&&packHeldBy<0&&g.swingPack(h,s)){packHeldBy=h;fx('guard',.2);notify('Backpack swung round — hover an item over a slot and let go to store it; grip a filled slot to take it out',2.4);return true}
   return false
  }
  // The pack on its hook: a grip at the pack takes it down.
  if(!g.floor&&g.p.packLoc==='hook'&&pack&&pos.distanceTo(HOOK_P)<.62){
-  if(g.takePack(h)){packHeldBy=h;packFrom='hook';fx('guard',.2);notify('Backpack in hand — let go to wear it on your back, or let go at the hook to hang it back',2.4);return true}
+  if(g.takePack(h)){packHeldBy=h;fx('guard',.2);notify('Backpack in hand — let go to wear it on your back, or let go at the hook to hang it back',2.4);return true}
  }
  return false
 }
-function packSlotNear(h,lootOnly=false){
+function packSlotNear(h,lootOnly=false,tip=null){
  // The filled slot nearest this hand, while the pack is held up by
  // the other one — the retrieve gesture, in either room. In the
  // cave (lootOnly) only loot stacks are candidates: a smithy
@@ -859,12 +873,13 @@ function packSlotNear(h,lootOnly=false){
  // so counting it would leave the grip dead in front of a stack
  // the hand could actually take.
  if(packHeldBy<0||!pack)return -1
- const pos=handGroup(h).getWorldPosition(tv1)
+ poseHeldPack()
+ const pos=tip||handGroup(h).getWorldPosition(tv1)
  let best=-1,bd=.16
  for(let s=0;s<9;s++){
   const idx=pack.packPage*9+s
   const d=g.p.pack[idx]
-  if(!d)continue
+  if(!d||tip&&d.k!=='piece')continue
   if(lootOnly&&d.k!=='ore'&&d.k!=='coal')continue
   pack.packAnchors[s].getWorldPosition(tv2)
   const dist=pos.distanceTo(tv2)
@@ -884,17 +899,17 @@ function spawnLumps(o){
  const mk=(kind,n,dx,dz)=>{
   const grp=lump(scene,kind,n)
   grp.position.set(o.x+dx,o.y*.8,o.z+dz)
-  lumps.push({grp,kind,n,heldBy:-1,fall:falling(grp.position.y,.05,.8,.21)})
+  lumps.push({grp,kind,n,heldBy:-1,fall:releaseBody(grp.position,V(0,.8,0),.05,true,.21)})
  }
  mk(loot.kind,loot.n,0,0)
  if(loot.coal)mk('coal',loot.coal,.34,.22)
 }
 function lumpInHand(h){return lumps.findIndex(L=>L.heldBy===h)}
-function storeLump(h){
+function storeLump(h,slot){
  const li=lumpInHand(h);if(li<0)return false
  const L=lumps[li]
- if(g.packStoreLoot(packHover,L.kind,L.n)){
-  dispose(L.grp);lumps.splice(li,1);packHover=-1;if(pack)pack.packHover=-1
+ if(g.packStoreLoot(slot,L.kind,L.n)){
+  dispose(L.grp);lumps.splice(li,1);pack.packHover=-1
   fx('loot');notify('Stored in the backpack',1.2);syncPackVisuals();return true
  }
  notify('The pack cannot take that',1.2);return false
@@ -913,20 +928,27 @@ function caveGrip(h){
    return
   }
  }
- if(loadoutGrip(h))return
- if(lumpInHand(h)<0){
-  const pos=handGroup(h).getWorldPosition(tv1)
-  let best=null,bd=.5
-  for(let L of lumps){if(L.heldBy>=0)continue;const d=pos.distanceTo(L.grp.position);if(d<bd){bd=d;best=L}}
-  if(best){best.fall=null;best.heldBy=h;fx('guard',.3);notify((best.kind==='azurite'?'Azurite':best.kind==='coal'?'Coal':'Iron')+' in hand — swing your pack round and store it',1.4)}
+ const pos=handGroup(h).getWorldPosition(tv1)
+ let best=null,bd=.5
+ for(const L of lumps){
+  if(L.heldBy>=0)continue
+  const d=pos.distanceTo(L.grp.position)
+  if(d<bd){bd=d;best=L}
  }
+ if(loadoutGrip(h,bd))return
+ if(best){best.fall=null;best.heldBy=h;fx('guard',.3);notify((best.kind==='azurite'?'Azurite':best.kind==='coal'?'Coal':'Iron')+' in hand — swing your pack round and store it',1.4)}
 }
-function caveRelease(h){
+function caveRelease(h,velocity){
  if(!playing||menu||!g.floor||releaseGear(h))return
- if(packHeldBy===h){packHeldBy=-1;packHover=-1;if(pack)pack.packHover=-1;if(g.wearPack())fx('guard',-.2,.5);return}
- if(packHeldBy>=0&&packHover>=0&&storeLump(h))return
+ if(packHeldBy===h){
+  packHeldBy=-1;pack.packHover=-1;arrowLatch=0
+  if(g.wearPack())fx('guard',-.2,.5)
+  return
+ }
+ const slot=packDropSlot()
+ if(slot>=0&&storeLump(h,slot))return
  const li=lumpInHand(h)
- if(li>=0)dropLump(lumps[li],handGroup(h).getWorldPosition(tv1))
+ if(li>=0)dropLump(lumps[li],handGroup(h).getWorldPosition(tv1),velocity)
 }
 function grabWith(h){
  if(!playing||menu||g.floor||g.p.hands[h]||packHeldBy===h||bellowsHand===h)return
@@ -957,8 +979,6 @@ function grabWith(h){
     return
    }
  }
- // A grip outside the pack slots is still a normal free-hand grab.
- if(loadoutGrip(h))return
  // Pick up a loose item first, including one resting on the wrong bin.
  // The player must be able to recover it without withdrawing more stock.
  let best=null,bd=.55
@@ -967,19 +987,24 @@ function grabWith(h){
  if(room.hammerItem&&!g.p.hands.includes('hammer')&&g.packSlotOf('hammer')<0)consider('hammer',room.hammerItem.position)
  if(room.tongsItem&&!g.p.hands.includes('tongs')&&g.packSlotOf('tongs')<0)consider('tongs',room.tongsItem.position)
  for(const L of lumps)if(L.heldBy<0)consider(L,L.grp.position)
- if(!best&&!g.p.stage&&atBin(pos,BIN_C)){
+ // Compare a hand at the bin rim to the actual lip, not the bin centre.
+ // Otherwise a sword on the near hip can intercept a scoop of coal.
+ const bin=!g.p.stage&&atBin(pos,BIN_C)?BIN_C:atBin(pos,COALBIN_C)?COALBIN_C:null
+ if(!best&&bin)bd=Math.hypot(Math.max(0,Math.abs(pos.x-bin.x)-.62),pos.y-.96,Math.max(0,Math.abs(pos.z-bin.z)-.41))
+ if(loadoutGrip(h,bd))return
+ if(!best&&bin===BIN_C){
   g.msg=''
   if(g.takeIron(h)){fx('guard',.3);notify('Iron ore in hand — carry it to the forge',1.5);afterSmith()}
   else{notify(g.msg||('You need '+recipe()));g.msg=''}
   return
  }
- if(!best&&atBin(pos,COALBIN_C)){getCoal(h);return}
+ if(!best&&bin===COALBIN_C){getCoal(h);return}
  if(best&&typeof best==='object')getCoal(h,best)
  else if(best==='piece')takePieceWith(h)
  else if(best){g.msg='';if(g.grabTool(h,best)){fx('guard',.3);if(teachArm===best+'Hand')captureTeach(best+'Hand',handGroup(h),best==='hammer'?room.hammerItem:room.tongsItem);afterSmith()}else failMsg()}
 
 }
-function releaseWith(h){
+function releaseWith(h,velocity){
  if(!playing||menu||g.floor||releaseGear(h))return
  // Letting go of the bellows handle is just letting go — the hand was
  // never holding a game.js item, so this comes before the hand check.
@@ -990,20 +1015,27 @@ function releaseWith(h){
  // carriage choice, made by where the hand lets go — at the hook
  // it hangs back up; anywhere else it goes on the player's back.
  if(packHeldBy===h){
-  packHeldBy=-1;packHover=-1;if(pack)pack.packHover=-1
+  packHeldBy=-1;pack.packHover=-1;arrowLatch=0
   const pos=handGroup(h).getWorldPosition(tv1)
   if(pos.distanceTo(HOOK_P)<.55&&g.hangPack()){fx('guard',-.2,.5);notify('Backpack hung back up — what is in it stays in it',1.5)}
   else if(g.wearPack()){fx('guard',-.2,.5);notify('Backpack on your back',1.1)}
   return
  }
- if(packHeldBy>=0&&packHover>=0&&g.p.hands[h]){
-  if(g.packStore(h,packHover)){fx('loot');notify('Stored in the backpack — slot '+(packHover+1),1.5);packHover=-1;if(pack)pack.packHover=-1;afterSmith();syncPackVisuals();return}
- }
  if(!g.p.hands[h])return
+ // Grip and pack can both move on the release frame. Use the current
+ // transforms, even when the previous highlight was over a different slot.
+ poseItems()
+ const slot=packDropSlot()
+ if(slot>=0&&g.packStore(h,slot)){
+  fx('loot');notify('Stored in the backpack — slot '+(slot+1),1.5)
+  pack.packHover=-1;afterSmith();syncPackVisuals()
+  // A clamped workpiece stores separately. The released tongs still fall.
+  if(!g.p.hands[h])return
+ }
  const held=g.p.hands[h],pos=handGroup(h).getWorldPosition(tv1)
  if(held==='coal'){
   const zone=atBin(pos,COALBIN_C)?'coal':zoneAt(pos)==='forge'?'forge':'floor'
-  putCoal(h,zone,pos);return
+  putCoal(h,zone,pos,velocity);return
  }
  const piecePos=held==='tongs'&&g.p.clamp?room.piece.position:pos
  const hasPiece=carrying(h)
@@ -1012,48 +1044,57 @@ function releaseWith(h){
  if(returned&&held==='piece')return
  // Grip release also lets go of the tongs when they returned the iron.
  g.msg=''
- if(!g.dropHand(h,zone,dropPoint(piecePos))){failMsg();return}
- if(hasPiece&&g.p.loc==='floor')room.pieceFall=falling(piecePos.y,g.p.drop[1])
+ const fall=hasPiece?releaseBody(piecePos,velocity,.07):null
+ if(!g.dropHand(h,zone,fall&&[fall.x,fall.rest,fall.z])){failMsg();return}
+ if(fall&&g.p.loc==='floor')room.pieceFall=fall
  if(held==='hammer'||held==='tongs'){
-  const q=handGroup(h).getWorldQuaternion(new T.Quaternion())
-  const dir=V(0,1,0).applyQuaternion(q);dir.y=0
-  if(dir.lengthSq()<.01)dir.set(1,0,0)
-  const flat=new T.Quaternion().setFromUnitVectors(V(0,1,0),dir.normalize())
-  const rest=supportHeight(pos.x,pos.z)+(held==='hammer'?.08:.038)
-  toolRest[held]={p:pos.clone(),q,flat,fall:falling(pos.y,rest,0,.08)}
+  const hammer=held==='hammer',model=hammer?room.hammerItem:room.tongsItem
+  const p=model.position.clone(),q=model.quaternion.clone()
+  const dir=V(0,1,0).applyQuaternion(q)
+  const yaw=Math.hypot(dir.x,dir.z)<.1?0:Math.atan2(-dir.z,dir.x)
+  // Put the long face of the hammer parallel to the ground.
+  const flat=new T.Quaternion().setFromEuler(new T.Euler(0,yaw,-pi/2,'YXZ'))
+  const pad=hammer?.08*HAMMER_SCALE[g.p.tiers.hammer-1]:.038
+  toolRest[held]={p,q,flat,fall:releaseBody(p,velocity,pad,false,.08)}
  }
  fx('guard',-.2,.6);afterSmith()
 }
-function dropPoint(pos){return [pos.x,supportHeight(pos.x,pos.z)+.07,pos.z]}
-function dropLump(L,pos){
+function dropLump(L,pos,velocity){
  L.heldBy=-1;L.grp.quaternion.identity()
  L.grp.position.copy(pos)
- L.fall=falling(pos.y,(g.floor?0:supportHeight(pos.x,pos.z))+.05,0,.18)
+ L.fall=releaseBody(pos,velocity,.05,!!g.floor,.18)
 }
 function stepDrops(dt){
  for(const L of lumps)if(L.fall&&L.heldBy<0){
   advanceFall(L.fall,dt)
-  L.grp.position.y=L.fall.y
+  L.grp.position.set(L.fall.x,L.fall.y,L.fall.z)
   if(L.fall.done)L.fall=null
  }
  if(g.floor)return
  if(g.p.loc!=='floor')room.pieceFall=null
  if(room.pieceFall){
   advanceFall(room.pieceFall,dt)
-  if(room.pieceFall.done)room.pieceFall=null
+  if(room.pieceFall.done){
+   const {x,y,z}=room.pieceFall
+   room.pieceFall=null
+   if(x!==g.p.drop[0]||y!==g.p.drop[1]||z!==g.p.drop[2]){
+    g.p.drop=[x,y,z];g.changed()
+   }
+  }
  }
  for(const kind of ['hammer','tongs']){
   const body=toolRest[kind]
   if(!body.fall)continue
   if(g.p.hands.includes(kind)){body.fall=null;continue}
   if(advanceFall(body.fall,dt))fx('guard',0,.4)
-  body.p.y=body.fall.y
+  body.p.set(body.fall.x,body.fall.y,body.fall.z)
   body.q.slerp(body.flat,body.fall.done?1:1-Math.exp(-10*dt))
   if(body.fall.done)body.fall=null
  }
 }
-function triggerWith(h,down){
+function triggerWith(h,down,velocity){
  if(!playing||menu||g.floor)return
+ poseItems()
  if(down){
   if(g.p.hands[h]==='tongs'&&!g.p.clamp&&room.tongsItem){
    // Clamp: the tongs' tips must actually reach the workpiece —
@@ -1061,7 +1102,12 @@ function triggerWith(h,down){
    // (tier 1 adds nothing; the Long-Reach rung adds its .22).
    room.tongsItem.updateMatrixWorld()
    const tip=room.tongsItem.localToWorld(V(0,.5,0))
-   if(room.piece&&(g.p.loc==='forge'||g.p.loc==='anvil'||g.p.loc==='floor')&&tip.distanceTo(room.piece.position)<.58+TONGS_REACH[g.p.tiers.tongs-1])takePieceWith(h)
+   if(g.p.loc==='pack'&&g.pieceHot&&packHeldBy===1-h){
+    const slot=packSlotNear(h,false,tip)
+    if(slot>=0&&g.packRetrieve(h,slot)){
+     unstowVisual('piece');fx('parry');afterSmith();syncPackVisuals()
+    }
+   }else if(room.piece&&(g.p.loc==='forge'||g.p.loc==='anvil'||g.p.loc==='floor')&&tip.distanceTo(room.piece.position)<.58+TONGS_REACH[g.p.tiers.tongs-1])takePieceWith(h)
    else if(g.p.stage)notify('The tongs close on air — get their tips to the metal',1.2)
   }else if(carrying(h)&&g.p.stage===8&&room.piece&&room.piece.position.distanceTo(WHEEL_C)<.9)grindContact(0)
  }else if(g.p.hands[h]==='tongs'&&g.p.clamp&&room.piece){
@@ -1069,18 +1115,14 @@ function triggerWith(h,down){
   // — or, at the ore bin with raw ore, put back into stock.
   if(g.p.stage===1&&atBin(room.piece.position,BIN_C)&&depositAtBin(h))return
   const zone=zoneAt(room.piece.position)
+  const fall=releaseBody(room.piece.position,velocity,.07)
+  const point=[fall.x,fall.rest,fall.z]
   g.msg=''
-  if(g.placePiece(zone,dropPoint(room.piece.position))){
-   if(zone==='floor')room.pieceFall=falling(room.piece.position.y,g.p.drop[1])
+  // A refused station placement must still release the metal.
+  if(g.placePiece(zone,point)||g.placePiece('floor',point)){
+   if(g.p.loc==='floor')room.pieceFall=fall
    fx('guard',-.2,.6);afterSmith()
-  }
-  else{
-   // The trigger has opened. A refused placement must not leave metal
-   // clamped to tongs that the player is no longer squeezing.
-   if(g.placePiece('floor',dropPoint(room.piece.position))){
-    room.pieceFall=falling(room.piece.position.y,g.p.drop[1]);afterSmith()
-   }else failMsg()
-  }
+  }else failMsg()
  }
 }
 // ---- Stage 6: the physical backpack's presentation ------------------------
@@ -1189,70 +1231,64 @@ function unstowVisual(kind){
  room.root.add(grp);grp.scale.setScalar(1);grp.visible=true
  if(packSmithyMini[kind]===grp)delete packSmithyMini[kind]
 }
+// Interaction tests and rendering share the same grip-relative transform.
+// The painted hover is feedback only, never the source of a drop decision.
+function poseHeldPack(){
+ const hand=handGroup(packHeldBy),group=pack.packGroup
+ hand.getWorldPosition(group.position)
+ hand.getWorldQuaternion(group.quaternion)
+ group.position.add(tv2.copy(PACK_HOLD_P).applyQuaternion(group.quaternion))
+ group.quaternion.multiply(PACK_HOLD_Q)
+}
+function packDropSlot(updatePose=true){
+ if(packHeldBy<0)return -1
+ const h=1-packHeldBy,li=g.floor?lumpInHand(h):-1
+ let pos
+ if(li>=0)pos=handGroup(h).getWorldPosition(tv1)
+ else if(!g.floor){
+  if(g.carrier()===h)pos=room.piece.position
+  else if(g.p.hands[h]==='hammer')pos=room.hammerItem.position
+  else if(g.p.hands[h]==='tongs')pos=room.tongsItem.position
+ }
+ if(!pos)return -1
+ if(updatePose)poseHeldPack()
+ let best=-1,bd=.16
+ for(let s=0;s<9;s++){
+  const idx=pack.packPage*9+s,slot=g.p.pack[idx]
+  if(slot){
+   const kind=slot.k==='coal'?'coal':slot.k==='ore'?(slot.rare?'azurite':'iron'):null
+   if(li<0||kind!==lumps[li].kind)continue
+  }
+  pack.packAnchors[s].getWorldPosition(tv2)
+  const d=pos.distanceTo(tv2)
+  if(d<bd){bd=d;best=idx}
+ }
+ return best
+}
 function posePack(){
  const w=pack
  if(!w)return
- if(menu&&packHeldBy>=0){
-  // A menu opening settles a held pack where it came from — back
-  // onto the back, or back onto its hook: menu lasers never share
-  // the room with a held pack (FORGEBOUND's rule).
-  packHeldBy=-1;packHover=-1;w.packHover=-1
-  if(packFrom==='hook')g.hangPack();else g.wearPack()
- }
  if(packHeldBy>=0){
-  const hp=handGroup(packHeldBy).getWorldPosition(tv1),hq=handGroup(packHeldBy).getWorldQuaternion(tq1)
-  w.packGroup.position.copy(hp).add(tv2.copy(PACK_HOLD_P).applyQuaternion(hq))
-  w.packGroup.quaternion.copy(hq).multiply(PACK_HOLD_Q)
-  w.packGroup.visible=true
+  // Hide it behind the menu without changing hands or saving a stow.
+  w.packGroup.visible=!menu
+  if(menu)return
+  poseHeldPack()
+  const fp=handGroup(1-packHeldBy).getWorldPosition(tv1)
+  let touch=0
+  w.packArrowL.getWorldPosition(tv2);if(fp.distanceTo(tv2)<.1)touch=-1
+  w.packArrowR.getWorldPosition(tv2);if(fp.distanceTo(tv2)<.1)touch=1
+  if(touch&&!arrowLatch){w.packPage=(w.packPage+touch+3)%3;fx('ui');syncPackVisuals()}
+  arrowLatch=touch
  }else if(g.p.packLoc==='back'){
   armsRig.anchor('back',tv1,tq1)
   w.packGroup.position.copy(tv1).add(tv2.set(0,-.1,.06).applyQuaternion(tq1))
   w.packGroup.quaternion.copy(tq1)
   w.packGroup.visible=true
  }else{
-  // On its hook in the smithy — and simply not here, down the mine.
   w.packGroup.position.copy(HOOK_P);w.packGroup.rotation.set(0,.35,0)
   w.packGroup.visible=!g.floor
  }
- // Hover-store: the free hand's held thing over the current page —
- // measured from the ITEM (held things ride out at the fingertips,
- // the donor's dead-hover lesson), nearest compatible slot within .16.
- // At home the thing is a smithy item; in the cave, a mined lump.
- let hov=-1
- if(packHeldBy>=0){
-  const free=1-packHeldBy
-  let itemPos=null
-  const li=g.floor?lumpInHand(free):-1
-  if(li>=0)itemPos=lumps[li].grp.position
-  else if(!g.floor&&room){
-   if(g.p.hands[free]==='hammer')itemPos=room.hammerItem.position
-   else if(g.p.hands[free]==='tongs'&&!g.p.clamp)itemPos=room.tongsItem.position
-   else if(g.carrier()===free)itemPos=room.piece.position
-  }
-  if(itemPos){
-   let bd=.16
-   for(let s=0;s<9;s++){
-    const idx=w.packPage*9+s
-    const slot=g.p.pack[idx]
-    if(slot){
-     // A matching stack is a valid drop target even with no empty slots.
-     const kind=slot.k==='coal'?'coal':slot.k==='ore'?(slot.rare?'azurite':'iron'):null
-     if(li<0||kind!==lumps[li].kind)continue
-    }
-    w.packAnchors[s].getWorldPosition(tv2)
-    const d=itemPos.distanceTo(tv2)
-    if(d<bd){bd=d;hov=idx}
-   }
-  }
-  // Page arrows flip by free-hand touch, one flip per touch.
-  const fp=handGroup(free).getWorldPosition(tv1)
-  let touch=0
-  w.packArrowL.getWorldPosition(tv2);if(fp.distanceTo(tv2)<.1)touch=-1
-  w.packArrowR.getWorldPosition(tv2);if(fp.distanceTo(tv2)<.1)touch=1
-  if(touch&&!arrowLatch){w.packPage=(w.packPage+touch+3)%3;fx('ui');syncPackVisuals()}
-  arrowLatch=touch
- }
- packHover=hov;w.packHover=hov
+ w.packHover=packDropSlot(false)
  paintPack(w,g)
 }
 function doDip(){
@@ -1394,14 +1430,20 @@ function poseItems(dt){
  if(loc==='pack'){
   // The workpiece is a picture in a pack slot: syncPackVisuals owns
   // its transform and visibility; nothing here poses or tracks it.
-  pieceVel=0;lastLoc='pack'
+  if(dt!==undefined){pieceVel=0;lastLoc='pack'}
  }else{
   P.visible=loc!=='none'
   if(loc==='hand'){const h=Math.max(0,g.p.by),rel=relOf('pieceHand');P.position.copy(hpP[h]).add(tv1.copy(rel.p).applyQuaternion(hpQ[h]));P.quaternion.copy(hpQ[h]).multiply(rel.q)}
   else if(loc==='tongs'){room.tongsItem.updateMatrixWorld();const rel=relOf('pieceTongs');P.position.copy(room.tongsItem.localToWorld(tv1.copy(rel.p)));P.quaternion.copy(room.tongsItem.quaternion).multiply(rel.q)}
   else if(loc==='forge'){P.position.copy(PIECE_FORGE);P.quaternion.identity()}
   else if(loc==='anvil'){P.position.copy(PIECE_ANVIL);P.quaternion.identity()}
-  else if(loc==='floor'){P.position.set(g.p.drop[0],room.pieceFall?.y??g.p.drop[1],g.p.drop[2]);P.quaternion.identity()}
+  else if(loc==='floor'){
+   const body=room.pieceFall
+   if(body)P.position.set(body.x,body.y,body.z)
+   else P.position.fromArray(g.p.drop)
+   P.quaternion.identity()
+  }
+  if(dt===undefined)return
   if(loc!==lastLoc){lastLoc=loc;piecePrev.copy(P.position);pieceVel=0}
   else if(dt>0){pieceVel=P.position.distanceTo(piecePrev)/dt;piecePrev.copy(P.position)}
  }
@@ -1750,7 +1792,7 @@ function armsFrame(dt){
  if(!armsRig)return
  cam.getWorldPosition(headProxy.position);cam.getWorldQuaternion(headProxy.quaternion)
  for(let h=0;h<2;h++){const hg=handGroup(h);hg.getWorldPosition(gripProxy[h].position);hg.getWorldQuaternion(gripProxy[h].quaternion)}
- const held=h=>vrGrip[h]||holding(h)
+ const held=h=>vrGrip[h]||!!heldItem(h)
  armsRig.update(headProxy,gripProxy[0],gripProxy[1],held(0),held(1),dt)
  poseGear()
  if(pack)posePack()
